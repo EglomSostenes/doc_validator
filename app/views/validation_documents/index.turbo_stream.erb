@@ -1,0 +1,90 @@
+<%= turbo_stream.update "documents_table" do %>
+  <%= turbo_stream.update "confirm_modal", "" %>
+  <% if @documents.any? %>
+    <div class="table-wrapper">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Documento</th>
+            <th>Status</th>
+            <th class="text-right">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% @documents.each do |doc| %>
+            <tr class="<%= 'row-selected' if @selected_document == doc %>">
+
+              <td>
+                <%= link_to candidate_validation_documents_path(@candidate, document_id: doc.id), class: "table-link" do %>
+                  <span class="table-link-icon">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                      <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                  </span>
+                  <%= doc.document_type.humanize %>
+                  <% if doc.description.present? %>
+                    <span class="doc-description">— <%= doc.description %></span>
+                  <% end %>
+                <% end %>
+              </td>
+
+              <td><%= status_badge(doc.status) %></td>
+
+              <td class="text-right">
+                <div class="docs-actions">
+                  <% if doc.pending? %>
+                    <%= link_to confirm_approve_candidate_validation_document_path(@candidate, doc),
+                          class: "btn btn-success btn-sm",
+                          data: { turbo_frame: "confirm_modal" } do %>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                      Aprovar
+                    <% end %>
+
+                    <%= link_to confirm_reject_candidate_validation_document_path(@candidate, doc),
+                          class: "btn btn-danger btn-sm",
+                          data: { turbo_frame: "confirm_modal" } do %>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
+                      Rejeitar
+                    <% end %>
+                  <% end %>
+
+                  <%= link_to activities_candidate_validation_document_path(@candidate, doc),
+                        class: "btn btn-ghost btn-sm",
+                        data: { turbo_frame: "activities_drawer" } do %>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                    Histórico
+                  <% end %>
+                </div>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+      <%= paginate @documents, params: { q: params[:q], status: params[:status], document_type: params[:document_type] } %>
+    </div>
+
+  <% else %>
+    <div class="empty-state">
+      <div class="empty-state-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+        </svg>
+      </div>
+      <% if params[:q].present? || params[:status].present? || params[:document_type].present? %>
+        <p class="empty-state-title">Nenhum resultado encontrado</p>
+        <p class="empty-state-text">Tente ajustar os filtros.</p>
+      <% else %>
+        <p class="empty-state-title">Nenhum documento enviado</p>
+        <p class="empty-state-text">Clique em "Novo documento" para adicionar o primeiro.</p>
+      <% end %>
+    </div>
+  <% end %>
+<% end %>

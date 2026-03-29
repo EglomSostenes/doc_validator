@@ -1,0 +1,2 @@
+module ValidationDocumentsHelper
+end

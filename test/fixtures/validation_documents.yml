@@ -1,0 +1,13 @@
+# Read about fixtures at https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html
+
+one:
+  candidate: one
+  status: 1
+  document_type: MyString
+  notes: MyText
+
+two:
+  candidate: two
+  status: 1
+  document_type: MyString
+  notes: MyText

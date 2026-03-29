@@ -1,0 +1,50 @@
+<%= turbo_frame_tag "confirm_modal" do %>
+  <div class="modal-backdrop">
+    <div class="modal">
+
+      <div class="modal-header">
+        <div class="modal-icon modal-icon-danger">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </div>
+        <div>
+          <p class="modal-title">Rejeitar documento</p>
+          <p class="modal-subtitle"><%= @document.document_type.humanize %></p>
+        </div>
+      </div>
+
+      <%= button_to candidate_validation_documents_path(@candidate),
+            method: :get,
+            class: "modal-close",
+            data: { turbo_frame: "confirm_modal" } do %>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      <% end %>
+
+      <%= form_with url: reject_candidate_validation_document_path(@candidate, @document), method: :patch do |f| %>
+        <div class="modal-body">
+          <p class="modal-description">
+            Tem certeza que deseja rejeitar este documento? Esta ação ficará registrada no histórico.
+          </p>
+          <div class="form-group">
+            <%= f.label :reason, "Motivo (opcional)", class: "form-label" %>
+            <%= f.text_area :reason,
+                  class: "form-input",
+                  rows: 3,
+                  placeholder: "Descreva o motivo da rejeição..." %>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <%= link_to "Cancelar",
+                candidate_validation_documents_path(@candidate),
+                class: "btn btn-cancel",
+                data: { turbo_frame: "confirm_modal" } %>
+          <%= f.submit "Confirmar rejeição", class: "btn btn-danger" %>
+        </div>
+      <% end %>
+
+    </div>
+  </div>
+<% end %>

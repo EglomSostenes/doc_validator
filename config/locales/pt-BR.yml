@@ -1,0 +1,6 @@
+pt-BR:
+  document_activities:
+    actions:
+      created: "enviou"
+      approved: "aprovou"
+      rejected: "rejeitou"

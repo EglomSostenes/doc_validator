@@ -1,0 +1,83 @@
+class ValidationDocumentsController < ApplicationController
+  before_action :authenticate_user!
+  before_action :set_candidate
+  before_action :set_document, only: [ :approve, :reject, :activities, :confirm_approve, :confirm_reject ]
+
+  def index
+    @documents = filter_documents.order(created_at: :desc)
+    @total_documents = @documents.count
+    @documents = @documents.page(params[:page]).per(10)
+
+    @selected_document = params[:document_id] ? @documents.find(params[:document_id]) : @documents.first
+  end
+
+  def new
+    @document = @candidate.validation_documents.new
+  end
+
+  def create
+    @document = @candidate.validation_documents.new(document_params)
+    @document.status = :pending
+
+    if @document.save
+      @document.document_activities.create!(
+        user: current_user,
+        action: :created
+      )
+      redirect_to candidate_validation_documents_path(@candidate), notice: "Documento enviado com sucesso"
+    else
+      redirect_to new_candidate_validation_document_path(@candidate), alert: "Erro ao enviar documento"
+    end
+  end
+
+  def approve
+    @document.update(status: :approved)
+    @document.document_activities.create!(
+      user: current_user,
+      action: :approved,
+      reason: params[:reason]
+    )
+    redirect_to candidate_validation_documents_path(@candidate), notice: "Documento aprovado"
+  end
+
+  def reject
+    @document.update(status: :rejected)
+    @document.document_activities.create!(
+      user: current_user,
+      action: :rejected,
+      reason: params[:reason]
+    )
+    redirect_to candidate_validation_documents_path(@candidate), alert: "Documento rejeitado"
+  end
+
+  def confirm_approve
+  end
+
+  def confirm_reject
+  end
+
+  def activities
+    @activities = @document.document_activities.includes(:user).order(created_at: :desc)
+  end
+
+  private
+
+  def set_candidate
+    @candidate = current_company.candidates.find(params[:candidate_id])
+  end
+
+  def set_document
+    @document = @candidate.validation_documents.find(params[:id])
+  end
+
+  def document_params
+    params.require(:validation_document).permit(:document_type, :file, :description)
+  end
+
+  def filter_documents
+    @candidate.validation_documents
+      .then { |q| params[:q].present?             ? q.where("description LIKE ?", "%#{params[:q]}%") : q }
+      .then { |q| params[:status].present?        ? q.where(status: params[:status]) : q }
+      .then { |q| params[:document_type].present? ? q.where(document_type: params[:document_type]) : q }
+  end
+end

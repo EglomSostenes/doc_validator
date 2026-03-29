@@ -1,0 +1,102 @@
+<div class="page-header">
+  <h2 class="page-title">Novo documento</h2>
+</div>
+
+<div class="new-doc-grid">
+
+  <%# ── FORMULÁRIO ── %>
+  <div class="card">
+
+    <div class="card-header">
+      <span class="card-title">Dados do documento</span>
+      <span class="candidate-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
+        </svg>
+        <%= @candidate.name %>
+      </span>
+    </div>
+
+    <div class="card-body">
+      <%= form_with model: [@candidate, @document], data: { turbo: false }, html: { multipart: true } do |f| %>
+        <div class="form-group">
+          <%= f.label :document_type, "Tipo de documento", class: "form-label" %>
+          <%= f.select :document_type,
+                ValidationDocument.document_types.keys.map { |k| [k.humanize, k] },
+                { prompt: "Selecione o tipo..." },
+                class: "form-select" %>
+        </div>
+
+        <div class="form-group">
+          <%= f.label :description, "Descrição", class: "form-label" %>
+          <%= f.text_field :description,
+                class: "form-input",
+                placeholder: "Descreva brevemente o documento..." %>
+        </div>
+
+        <div class="form-group">
+          <%= f.label :file, "Arquivo", class: "form-label" %>
+          <label class="file-upload-area">
+            <%= f.file_field :file, class: "file-upload-input", accept: ".pdf,image/*" %>
+            <div class="file-upload-content">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+              <p class="file-upload-text">Clique para selecionar ou arraste o arquivo</p>
+              <p class="file-upload-hint">PDF ou imagem (JPG, PNG)</p>
+            </div>
+          </label>
+        </div>
+
+        <div class="form-footer">
+          <%= f.submit "Enviar documento", class: "btn btn-primary" %>
+          <%= link_to "Cancelar", candidate_validation_documents_path(@candidate), class: "btn btn-cancel" %>
+        </div>
+
+      <% end %>
+    </div>
+
+  </div>
+
+  <%# ── DICA ── %>
+  <div class="upload-tip card">
+    <div class="card-header">
+      <span class="card-title">Dicas de envio</span>
+    </div>
+    <div class="card-body">
+      <ul class="tip-list">
+        <li>
+          <span class="tip-icon tip-icon-blue">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+            </svg>
+          </span>
+          <span>Prefira arquivos em <strong>PDF</strong> para documentos oficiais</span>
+        </li>
+        <li>
+          <span class="tip-icon tip-icon-green">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </span>
+          <span>O documento deve estar legível e sem cortes</span>
+        </li>
+        <li>
+          <span class="tip-icon tip-icon-amber">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          </span>
+          <span>Após o envio, o documento ficará com status <strong>pendente</strong> até ser revisado</span>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+</div>

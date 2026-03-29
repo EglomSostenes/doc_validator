@@ -1,0 +1,15 @@
+<h2>Enviar Documento</h2>
+
+<%= form_with model: [@candidate, ValidationDocument.new], local: true do |f| %>
+  <div>
+    <%= f.label :document_type %>
+    <%= f.text_field :document_type %>
+  </div>
+
+  <div>
+    <%= f.label :file %>
+    <%= f.file_field :file %>
+  </div>
+
+  <%= f.submit "Enviar" %>
+<% end %>
