@@ -60,6 +60,14 @@ group :development, :test do
 
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
+  # tests
+  gem "rspec-rails"
+  # tests factory of objects
+  gem "factory_bot_rails"
+  # tests data simulation fake
+  gem "faker"
+  # comparing objects
+  gem "shoulda-matchers"
 end
 
 group :development do

@@ -21,4 +21,6 @@ Things you may want to cover:
 
 * Deployment instructions
 
+* run LINT=true bundle exec rspec to tests specs or bundle exec rspec to without LINT
+
 * ...
