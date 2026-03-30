@@ -1,4 +1,7 @@
+# app/commands/validation_documents/approve.rb
 module ValidationDocuments
+  class InvalidTransitionError < StandardError; end
+
   class Approve < Base
     def initialize(document:, user:, reason: nil)
       @document = document
@@ -8,25 +11,36 @@ module ValidationDocuments
 
     def call
       transaction do
-        validate_transition!
+        ensure_pending!
 
-        @document.update!(status: :approved)
+        approve_document!
+        log_approval!
 
-        log_activity(
-          document: @document,
-          user: @user,
-          action: :approved,
-          reason: @reason
-        )
-
-        @document
+        document
       end
     end
 
     private
 
-    def validate_transition!
-      raise ActiveRecord::RecordInvalid.new(@document) unless @document.status_pending?
+    attr_reader :document, :user, :reason
+
+    def ensure_pending!
+      return if document.status_pending?
+
+      raise InvalidTransitionError, "Document must be pending to be approved"
+    end
+
+    def approve_document!
+      document.update!(status: "approved")
+    end
+
+    def log_approval!
+      log_activity(
+        document: document,
+        user: user,
+        action: "approved",
+        reason: reason
+      )
     end
   end
 end

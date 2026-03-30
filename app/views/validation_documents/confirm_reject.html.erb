@@ -29,11 +29,12 @@
             Tem certeza que deseja rejeitar este documento? Esta ação ficará registrada no histórico.
           </p>
           <div class="form-group">
-            <%= f.label :reason, "Motivo (opcional)", class: "form-label" %>
+            <%= f.label :reason, "Motivo *", class: "form-label" %>
             <%= f.text_area :reason,
                   class: "form-input",
                   rows: 3,
-                  placeholder: "Descreva o motivo da rejeição..." %>
+                  placeholder: "Descreva o motivo da rejeição...",
+                  required: true %>
           </div>
         </div>
         <div class="modal-footer">

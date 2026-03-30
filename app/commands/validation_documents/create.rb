@@ -9,14 +9,8 @@ module ValidationDocuments
 
     def call
       transaction do
-        document = build_document
-        document.save!
-
-        log_activity(
-          document: document,
-          user: @user,
-          action: :created
-        )
+        document = build_and_save_document!
+        log_creation!(document)
 
         document
       end
@@ -24,8 +18,20 @@ module ValidationDocuments
 
     private
 
-    def build_document
-      @candidate.validation_documents.new(@params)
+    attr_reader :candidate, :params, :user
+
+    def build_and_save_document!
+      document = candidate.validation_documents.new(params)
+      document.save!
+      document
+    end
+
+    def log_creation!(document)
+      log_activity(
+        document: document,
+        user: user,
+        action: "created"
+      )
     end
   end
 end

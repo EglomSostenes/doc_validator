@@ -1,7 +1,9 @@
-# app/commands/validation_documents/reject.rb
 module ValidationDocuments
   class Reject < Base
-    def initialize(document:, user:, reason: nil)
+    class InvalidTransitionError < StandardError; end
+    class MissingReasonError < StandardError; end
+
+    def initialize(document:, user:, reason:)
       @document = document
       @user = user
       @reason = reason
@@ -9,25 +11,41 @@ module ValidationDocuments
 
     def call
       transaction do
-        validate_transition!
+        ensure_pending!
+        ensure_reason!
 
-        @document.update!(status: :rejected)
+        reject_document!
+        log_rejection!
 
-        log_activity(
-          document: @document,
-          user: @user,
-          action: :rejected,
-          reason: @reason
-        )
-
-        @document
+        document
       end
     end
 
     private
 
-    def validate_transition!
-      raise ActiveRecord::RecordInvalid.new(@document) unless @document.status_pending?
+    attr_reader :document, :user, :reason
+
+    def ensure_pending!
+      return if document.status_pending?
+
+      raise InvalidTransitionError, "Document must be pending to be rejected"
+    end
+
+    def ensure_reason!
+      raise MissingReasonError, "Reason is required" if reason.blank?
+    end
+
+    def reject_document!
+      document.update!(status: :rejected)
+    end
+
+    def log_rejection!
+      log_activity(
+        document: document,
+        user: user,
+        action: :rejected,
+        reason: reason
+      )
     end
   end
 end
