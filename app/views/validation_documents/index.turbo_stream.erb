@@ -33,7 +33,7 @@
 
               <td class="text-right">
                 <div class="docs-actions">
-                  <% if doc.pending? %>
+                  <% if doc.status_pending? %>
                     <%= link_to confirm_approve_candidate_validation_document_path(@candidate, doc),
                           class: "btn btn-success btn-sm",
                           data: { turbo_frame: "confirm_modal" } do %>

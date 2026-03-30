@@ -27,7 +27,7 @@ module ValidationDocuments
     private
 
     def validate_transition!
-      raise ActiveRecord::RecordInvalid.new(@document) unless @document.pending?
+      raise ActiveRecord::RecordInvalid.new(@document) unless @document.status_pending?
     end
   end
 end
