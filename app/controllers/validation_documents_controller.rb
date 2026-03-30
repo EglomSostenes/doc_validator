@@ -16,38 +16,45 @@ class ValidationDocumentsController < ApplicationController
   end
 
   def create
-    @document = @candidate.validation_documents.new(document_params)
-    @document.status = :pending
+    ValidationDocuments::Create.call(
+      candidate: @candidate,
+      params: document_params,
+      user: current_user
+    )
 
-    if @document.save
-      @document.document_activities.create!(
-        user: current_user,
-        action: :created
-      )
-      redirect_to candidate_validation_documents_path(@candidate), notice: "Documento enviado com sucesso"
-    else
-      redirect_to new_candidate_validation_document_path(@candidate), alert: "Erro ao enviar documento"
-    end
+    redirect_to candidate_validation_documents_path(@candidate),
+                notice: "Documento enviado com sucesso"
+  rescue ActiveRecord::RecordInvalid
+    redirect_to new_candidate_validation_document_path(@candidate),
+                alert: "Erro ao enviar documento"
   end
 
   def approve
-    @document.update(status: :approved)
-    @document.document_activities.create!(
+    ValidationDocuments::Approve.call(
+      document: @document,
       user: current_user,
-      action: :approved,
       reason: params[:reason]
     )
-    redirect_to candidate_validation_documents_path(@candidate), notice: "Documento aprovado"
+
+    redirect_to candidate_validation_documents_path(@candidate),
+                notice: "Documento aprovado"
+  rescue ActiveRecord::RecordInvalid
+    redirect_to candidate_validation_documents_path(@candidate),
+                alert: "Erro ao aprovar documento"
   end
 
   def reject
-    @document.update(status: :rejected)
-    @document.document_activities.create!(
+    ValidationDocuments::Reject.call(
+      document: @document,
       user: current_user,
-      action: :rejected,
       reason: params[:reason]
     )
-    redirect_to candidate_validation_documents_path(@candidate), alert: "Documento rejeitado"
+
+    redirect_to candidate_validation_documents_path(@candidate),
+                alert: "Documento rejeitado"
+  rescue ActiveRecord::RecordInvalid
+    redirect_to candidate_validation_documents_path(@candidate),
+                alert: "Erro ao rejeitar documento"
   end
 
   def confirm_approve
