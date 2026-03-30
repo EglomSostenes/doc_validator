@@ -88,3 +88,38 @@
     </div>
   <% end %>
 <% end %>
+
+<%= turbo_stream.update "doc_preview" do %>
+  <div class="card-header">
+    <span class="card-title">Visualização</span>
+    <% if @selected_document %>
+      <%= status_badge(@selected_document.status) %>
+    <% end %>
+  </div>
+
+  <div class="doc-preview-body">
+    <% if @selected_document&.file&.attached? %>
+      <% if @selected_document.file.content_type.include?("image") %>
+        <%= image_tag @selected_document.file, class: "doc-preview-image" %>
+      <% elsif @selected_document.file.content_type.include?("pdf") %>
+        <iframe src="<%= url_for(@selected_document.file) %>" class="doc-preview-iframe"></iframe>
+      <% end %>
+    <% else %>
+      <div class="empty-state">
+        <div class="empty-state-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>
+          </svg>
+        </div>
+        <p class="empty-state-text">Selecione um documento<br>para visualizar</p>
+      </div>
+    <% end %>
+  </div>
+
+  <% if @selected_document %>
+    <div class="doc-preview-footer">
+      <p class="doc-preview-name"><%= @selected_document.document_type.humanize %></p>
+      <p class="doc-preview-date">Enviado em <%= @selected_document.created_at.strftime("%d/%m/%Y") %></p>
+    </div>
+  <% end %>
+<% end %>

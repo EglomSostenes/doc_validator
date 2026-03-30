@@ -9,6 +9,10 @@ class ValidationDocumentsController < ApplicationController
     @documents = @documents.page(params[:page]).per(10)
 
     @selected_document = params[:document_id] ? @documents.find(params[:document_id]) : @documents.first
+    respond_to do |format|
+      format.html
+      format.turbo_stream
+    end
   end
 
   def new
