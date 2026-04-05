@@ -23,6 +23,10 @@ RSpec.configure do |config|
 
   config.filter_rails_from_backtrace!
   config.include FactoryBot::Syntax::Methods
+
+  config.before(:each) do
+    Rails.cache.clear
+  end
 end
 
 Shoulda::Matchers.configure do |config|
