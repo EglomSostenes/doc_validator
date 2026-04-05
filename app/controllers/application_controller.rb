@@ -9,4 +9,12 @@ class ApplicationController < ActionController::Base
     current_user&.company
   end
   helper_method :current_company
+
+  private
+
+  def require_admin!
+    unless current_user&.role_admin?
+      redirect_to root_path, alert: "Acesso restrito a administradores."
+    end
+  end
 end

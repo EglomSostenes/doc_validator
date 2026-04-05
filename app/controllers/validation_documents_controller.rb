@@ -2,6 +2,7 @@ class ValidationDocumentsController < ApplicationController
   before_action :authenticate_user!
   before_action :set_candidate
   before_action :set_document, only: [ :approve, :reject, :activities, :confirm_approve, :confirm_reject ]
+  before_action :require_admin!, only: [ :approve, :reject, :confirm_approve, :confirm_reject ]
 
   def index
     @documents = filter_documents.order(created_at: :desc)
