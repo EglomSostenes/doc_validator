@@ -53,7 +53,6 @@ RAILS_MASTER_KEY=          # conteúdo de config/master.key
 SECRET_KEY_BASE=           # gerado com: bundle exec rails secret
 ```
 
-
 ### 3. Build e inicialização
 
 ```bash
@@ -83,6 +82,7 @@ Isso cria a empresa e o usuário admin padrão:
 |---------|-----|
 | Aplicação | http://localhost:3000 |
 | RabbitMQ Management | http://localhost:15672 |
+| E-mails (desenvolvimento) | http://localhost:3000/letter_opener |
 
 ---
 
@@ -128,6 +128,9 @@ docker compose logs -f
 
 # Apenas o Rails
 docker compose logs -f web
+
+# Apenas o worker (Solid Queue)
+docker compose logs -f worker
 ```
 
 ---
@@ -154,9 +157,25 @@ LINT=true bundle exec rspec
 
 ---
 
-## Arquitetura de eventos
+## RabbitMQ
 
-A aplicação publica eventos no RabbitMQ via **Outbox Pattern** — garantindo zero perda de mensagens mesmo em caso de falha.
+### Acessando o painel
+
+Acessa `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`).
+
+### Criando uma fila para visualizar mensagens
+
+1. **Queues & Streams** → **Add a new queue**
+   - Name: `doc_validator.all`
+   - Durability: `Durable`
+   - Clica em **Add queue**
+
+2. Clica na fila criada → **Bindings** → **Add binding from this queue**
+   - From exchange: `doc_validator.events`
+   - Routing key: `document.*`
+   - Clica em **Bind**
+
+3. Para ver as mensagens: **Get messages** → ajusta o campo **Messages** para a quantidade desejada → **Get Message(s)**
 
 ### Eventos publicados
 
@@ -173,6 +192,36 @@ A aplicação publica eventos no RabbitMQ via **Outbox Pattern** — garantindo 
 - **Durável:** sim
 
 Consumidores em qualquer linguagem podem se inscrever usando o padrão `document.*` ou routing keys específicas.
+
+---
+
+## E-mails em desenvolvimento
+
+Os e-mails enviados pela aplicação (ex: recuperação de senha) não são entregues de verdade — são interceptados e ficam disponíveis em:
+
+```
+http://localhost:3000/letter_opener
+```
+
+Para testar o fluxo de recuperação de senha:
+
+1. Acessa `http://localhost:3000/users/password/new`
+2. Preenche o e-mail e clica em **Enviar instruções**
+3. Acessa `http://localhost:3000/letter_opener` para visualizar o e-mail com o link de redefinição
+
+---
+
+## Arquitetura de eventos
+
+A aplicação publica eventos no RabbitMQ via **Outbox Pattern** — garantindo zero perda de mensagens mesmo em caso de falha.
+
+O fluxo é:
+
+1. Ação do usuário (criar/aprovar/rejeitar documento)
+2. `OutboxEvent` salvo no banco dentro da mesma transação
+3. `OutboxRelayJob` agendado via Solid Queue publica no RabbitMQ a cada 30 segundos
+4. Evento marcado como `published` após confirmação
+5. Limpeza automática de eventos publicados há mais de 7 dias (produção)
 
 ---
 
@@ -197,6 +246,14 @@ DATABASE_URL=postgresql://usuario:senha@host:5432/doc_validator_production
 RABBITMQ_HOST=seu_host_rabbitmq
 RAILS_MASTER_KEY=sua_master_key
 SECRET_KEY_BASE=seu_secret_key_base
+
+# Mailer
+APP_HOST=seu_dominio.com
+SMTP_HOST=smtp.seu_provedor.com
+SMTP_PORT=587
+SMTP_DOMAIN=seu_dominio.com
+SMTP_USER=seu_usuario_smtp
+SMTP_PASSWORD=sua_senha_smtp
 ```
 
 E execute:
