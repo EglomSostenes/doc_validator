@@ -13,12 +13,11 @@ module ValidationDocuments
       transaction do
         ensure_pending!
         ensure_reason!
-
         reject_document!
         log_rejection!
-
-        document
       end
+      ::OutboxRelayJob.perform_later
+      document
     end
 
     private
@@ -46,6 +45,7 @@ module ValidationDocuments
         action: :rejected,
         reason: reason
       )
+      ::OutboxEventRepository.record(document: document, user: user, event: "rejected", reason: reason)
     end
   end
 end

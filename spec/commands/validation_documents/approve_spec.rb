@@ -37,6 +37,16 @@ RSpec.describe ValidationDocuments::Approve do
     it "retorna o documento" do
       expect(call_service).to eq(document)
     end
+
+    it "cria um outbox event" do
+      expect { call_service }
+        .to change(OutboxEvent, :count).by(1)
+    end
+
+    it "cria o outbox event com event_type correto" do
+      call_service
+      expect(OutboxEvent.last.event_type).to eq("document.approved")
+    end
   end
 
   describe "failure" do
@@ -58,6 +68,15 @@ RSpec.describe ValidationDocuments::Approve do
 
         expect(document.reload.status).to eq("approved")
       end
+
+      it "não cria outbox event" do
+        expect {
+          begin
+            call_service
+          rescue ValidationDocuments::InvalidTransitionError
+          end
+        }.not_to change(OutboxEvent, :count)
+      end
     end
 
     context "quando já está rejeitado" do
@@ -77,6 +96,15 @@ RSpec.describe ValidationDocuments::Approve do
         }.not_to change(DocumentActivity, :count)
 
         expect(document.reload.status).to eq("rejected")
+      end
+
+      it "não cria outbox event" do
+        expect {
+          begin
+            call_service
+          rescue ValidationDocuments::InvalidTransitionError
+          end
+        }.not_to change(OutboxEvent, :count)
       end
     end
   end

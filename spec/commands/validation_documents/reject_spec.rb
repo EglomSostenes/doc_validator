@@ -36,6 +36,16 @@ RSpec.describe ValidationDocuments::Reject do
     it "retorna o documento" do
       expect(call_service).to eq(document)
     end
+
+    it "cria um outbox event" do
+      expect { call_service }
+        .to change(OutboxEvent, :count).by(1)
+    end
+
+    it "cria o outbox event com event_type correto" do
+      call_service
+      expect(OutboxEvent.last.event_type).to eq("document.rejected")
+    end
   end
 
   describe "failure" do
@@ -55,6 +65,15 @@ RSpec.describe ValidationDocuments::Reject do
 
         expect(document.reload.status).to eq("approved")
       end
+
+      it "não cria outbox event" do
+        expect {
+          begin
+            call_service
+          rescue ValidationDocuments::Reject::InvalidTransitionError
+          end
+        }.not_to change(OutboxEvent, :count)
+      end
     end
 
     context "quando já está rejeitado" do
@@ -73,6 +92,15 @@ RSpec.describe ValidationDocuments::Reject do
 
         expect(document.reload.status).to eq("rejected")
       end
+
+      it "não cria outbox event" do
+        expect {
+          begin
+            call_service
+          rescue ValidationDocuments::Reject::InvalidTransitionError
+          end
+        }.not_to change(OutboxEvent, :count)
+      end
     end
 
     context "quando reason está em branco" do
@@ -82,6 +110,15 @@ RSpec.describe ValidationDocuments::Reject do
       it "levanta erro" do
         expect { call_service }
           .to raise_error(ValidationDocuments::Reject::MissingReasonError)
+      end
+
+      it "não cria outbox event" do
+        expect {
+          begin
+            call_service
+          rescue ValidationDocuments::Reject::MissingReasonError
+          end
+        }.not_to change(OutboxEvent, :count)
       end
     end
   end

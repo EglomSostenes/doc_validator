@@ -52,6 +52,16 @@ RSpec.describe ValidationDocuments::Create do
     it "retorna o document persistido" do
       expect(call_service).to be_persisted
     end
+
+    it "cria um outbox event" do
+      expect { call_service }
+        .to change(OutboxEvent, :count).by(1)
+    end
+
+    it "cria o outbox event com event_type correto" do
+      call_service
+      expect(OutboxEvent.last.event_type).to eq("document.created")
+    end
   end
 
   describe "failure" do
@@ -70,6 +80,15 @@ RSpec.describe ValidationDocuments::Create do
         rescue ActiveRecord::RecordInvalid
         end
       }.not_to change(DocumentActivity, :count)
+    end
+
+    it "não cria outbox event" do
+      expect {
+        begin
+          call_service
+        rescue ActiveRecord::RecordInvalid
+        end
+      }.not_to change(OutboxEvent, :count)
     end
   end
 end
