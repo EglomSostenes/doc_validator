@@ -8,6 +8,9 @@ default: &default
 
 development:
   <<: *default
+  host: <%= ENV.fetch("RABBITMQ_HOST", "localhost") %>
+  user: <%= ENV.fetch("RABBITMQ_USER", "doc_validator") %>
+  password: <%= ENV.fetch("RABBITMQ_PASSWORD", "senha123") %>
 
 test:
   <<: *default

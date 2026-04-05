@@ -1,20 +1,90 @@
-<h1>Novo Candidato</h1>
+<div class="page-header">
+  <h2 class="page-title">Novo candidato</h2>
+</div>
 
-<%= form_with model: @candidate do |f| %>
-  <div>
-    <%= f.label :name %>
-    <%= f.text_field :name %>
+<div class="new-doc-grid">
+
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">Dados do candidato</span>
+    </div>
+
+    <div class="card-body">
+      <%= form_with model: @candidate, data: { turbo: false } do |f| %>
+
+        <div class="form-group">
+          <%= f.label :name, "Nome", class: "form-label" %>
+          <%= f.text_field :name,
+                class: "form-input",
+                placeholder: "Nome completo" %>
+        </div>
+
+        <div class="form-group">
+          <%= f.label :email, "E-mail", class: "form-label" %>
+          <%= f.email_field :email,
+                class: "form-input",
+                placeholder: "candidato@email.com" %>
+        </div>
+
+        <div class="form-group">
+          <%= f.label :desired_role, "Cargo desejado", class: "form-label" %>
+          <%= f.text_field :desired_role,
+                class: "form-input",
+                placeholder: "Ex: Desenvolvedor Backend" %>
+        </div>
+
+        <div class="form-group">
+          <%= f.label :phone, "Telefone", class: "form-label" %>
+          <%= f.text_field :phone,
+                class: "form-input",
+                placeholder: "Ex: (73) 99999-9999" %>
+        </div>
+
+        <div class="form-footer">
+          <%= f.submit "Criar candidato", class: "btn btn-primary" %>
+          <%= link_to "Cancelar", candidates_path, class: "btn btn-cancel" %>
+        </div>
+
+      <% end %>
+    </div>
   </div>
 
-  <div>
-    <%= f.label :email %>
-    <%= f.text_field :email %>
+  <div class="upload-tip card">
+    <div class="card-header">
+      <span class="card-title">Informações</span>
+    </div>
+    <div class="card-body">
+      <ul class="tip-list">
+        <li>
+          <span class="tip-icon tip-icon-blue">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+              <circle cx="12" cy="7" r="4"/>
+            </svg>
+          </span>
+          <span>O candidato será vinculado automaticamente à sua empresa</span>
+        </li>
+        <li>
+          <span class="tip-icon tip-icon-green">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+            </svg>
+          </span>
+          <span>Após criar, você poderá enviar documentos para validação</span>
+        </li>
+        <li>
+          <span class="tip-icon tip-icon-amber">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+          </span>
+          <span>O e-mail deve ser único por candidato</span>
+        </li>
+      </ul>
+    </div>
   </div>
 
-  <div>
-    <%= f.label :desired_role %>
-    <%= f.text_field :desired_role %>
-  </div>
-
-  <%= f.submit %>
-<% end %>
+</div>
