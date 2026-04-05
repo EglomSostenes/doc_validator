@@ -14,6 +14,7 @@ module ValidationDocuments
         ensure_pending!
         approve_document!
         log_approval!
+        record_outbox!
       end
       ::OutboxRelayJob.perform_later
       document
@@ -40,7 +41,15 @@ module ValidationDocuments
         action: "approved",
         reason: reason
       )
-      ::OutboxEventRepository.record(document: document, user: user, event: "approved", reason: reason)
+    end
+
+    def record_outbox!
+      ::OutboxEventRepository.record(
+        document: document,
+        user: user,
+        event: "approved",
+        reason: reason
+      )
     end
   end
 end

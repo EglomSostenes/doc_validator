@@ -15,6 +15,7 @@ module ValidationDocuments
         ensure_reason!
         reject_document!
         log_rejection!
+        record_outbox!
       end
       ::OutboxRelayJob.perform_later
       document
@@ -45,7 +46,15 @@ module ValidationDocuments
         action: :rejected,
         reason: reason
       )
-      ::OutboxEventRepository.record(document: document, user: user, event: "rejected", reason: reason)
+    end
+
+    def record_outbox!
+      ::OutboxEventRepository.record(
+        document: document,
+        user: user,
+        event: "rejected",
+        reason: reason
+      )
     end
   end
 end

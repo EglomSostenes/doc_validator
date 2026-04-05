@@ -12,6 +12,7 @@ module ValidationDocuments
       transaction do
         document = build_and_save_document!
         log_creation!(document)
+        record_outbox!(document)
       end
       ::OutboxRelayJob.perform_later
       document
@@ -33,7 +34,14 @@ module ValidationDocuments
         user: user,
         action: "created"
       )
-      ::OutboxEventRepository.record(document: document, user: user, event: "created")
+    end
+
+    def record_outbox!(document)
+      ::OutboxEventRepository.record(
+        document: document,
+        user: user,
+        event: "created"
+      )
     end
   end
 end
