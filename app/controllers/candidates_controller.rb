@@ -1,6 +1,6 @@
 class CandidatesController < ApplicationController
   before_action :authenticate_user!
-  before_action :set_candidate, only: [ :show ]
+  before_action :set_candidate, only: [ :show, :edit, :update ]
 
   def index
     @candidates = current_company.candidates.includes(:validation_documents)
@@ -11,6 +11,17 @@ class CandidatesController < ApplicationController
 
   def new
     @candidate = current_company.candidates.new
+  end
+
+  def edit
+  end
+
+  def update
+    if @candidate.update(candidate_params)
+      redirect_to @candidate, notice: "Candidato atualizado com sucesso"
+    else
+      render :edit, status: :unprocessable_entity
+    end
   end
 
   def create

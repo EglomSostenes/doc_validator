@@ -80,6 +80,54 @@ RSpec.describe CandidatesController, type: :controller do
     end
   end
 
+  describe "GET #edit" do
+    it "atribui o candidato correto" do
+      get :edit, params: { id: candidate.id }
+      expect(assigns(:candidate)).to eq(candidate)
+    end
+
+    it "renderiza o template edit" do
+      get :edit, params: { id: candidate.id }
+      expect(response).to render_template(:edit)
+    end
+  end
+
+  describe "PATCH #update" do
+    context "com parâmetros válidos" do
+      let(:valid_params) do
+        { id: candidate.id, candidate: { name: "Nome Atualizado", email: candidate.email, phone: candidate.phone, desired_role: "Developer" } }
+      end
+
+      it "atualiza o candidato" do
+        patch :update, params: valid_params
+        expect(candidate.reload.name).to eq("Nome Atualizado")
+      end
+
+      it "redireciona para show com notice" do
+        patch :update, params: valid_params
+        expect(response).to redirect_to(candidate)
+        expect(flash[:notice]).to eq("Candidato atualizado com sucesso")
+      end
+    end
+
+    context "com parâmetros inválidos" do
+      let(:invalid_params) do
+        { id: candidate.id, candidate: { name: "", email: "", phone: "", desired_role: "" } }
+      end
+
+      it "não atualiza o candidato" do
+        patch :update, params: invalid_params
+        expect(candidate.reload.name).not_to eq("")
+      end
+
+      it "renderiza edit com status 422" do
+        patch :update, params: invalid_params
+        expect(response).to render_template(:edit)
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+    end
+  end
+
   describe "autenticação" do
     it "redireciona se não estiver logado" do
       sign_out user

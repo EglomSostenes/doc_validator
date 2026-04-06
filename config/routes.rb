@@ -7,7 +7,7 @@ Rails.application.routes.draw do
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
   root "candidates#index"
-  resources :candidates do
+  resources :candidates, only: [ :index, :new, :create, :show, :edit, :update ] do
     resources :validation_documents, only: [ :index, :create, :new ] do
       member do
         patch :approve
