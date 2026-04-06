@@ -86,8 +86,8 @@ RSpec.describe ValidationDocumentsController, type: :controller do
     it "falha ao criar documento inválido" do
       allow(ValidationDocuments::Create).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(ValidationDocument.new))
       post :create, params: valid_params
-      expect(flash[:alert]).to eq("Erro ao enviar documento")
-      expect(response).to redirect_to(new_candidate_validation_document_path(candidate))
+      expect(response).to render_template(:new)
+      expect(response.status).to eq(422)
     end
 
     context "quando logado como analyst" do

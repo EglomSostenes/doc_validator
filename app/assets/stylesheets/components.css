@@ -1122,3 +1122,30 @@
 .auth-links a:hover {
   text-decoration: underline;
 }
+
+/* ── FORM ERRORS ── */
+.form-errors {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.form-errors-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #991b1b;
+  margin: 0 0 8px;
+}
+
+.form-errors-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.form-errors-list li {
+  font-size: 0.8rem;
+  color: #b91c1c;
+  line-height: 1.6;
+}

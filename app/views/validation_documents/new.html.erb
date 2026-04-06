@@ -19,6 +19,18 @@
     </div>
 
     <div class="card-body">
+      <% if @document.errors.any? %>
+        <div class="form-errors">
+          <p class="form-errors-title">
+            <%= pluralize(@document.errors.count, "erro impediu", "erros impediram") %> o envio:
+          </p>
+          <ul class="form-errors-list">
+            <% @document.errors.full_messages.each do |msg| %>
+              <li><%= msg %></li>
+            <% end %>
+          </ul>
+        </div>
+      <% end %>
       <%= form_with model: [@candidate, @document], data: { turbo: false }, html: { multipart: true } do |f| %>
         <div class="form-group">
           <%= f.label :document_type, "Tipo de documento", class: "form-label" %>

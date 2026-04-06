@@ -10,6 +10,18 @@
     </div>
 
     <div class="card-body">
+      <% if @candidate.errors.any? %>
+        <div class="form-errors">
+          <p class="form-errors-title">
+            <%= pluralize(@candidate.errors.count, "erro impediu", "erros impediram") %> o cadastro:
+          </p>
+          <ul class="form-errors-list">
+            <% @candidate.errors.full_messages.each do |msg| %>
+              <li><%= msg %></li>
+            <% end %>
+          </ul>
+        </div>
+      <% end %>
       <%= form_with model: @candidate, data: { turbo: false } do |f| %>
 
         <div class="form-group">

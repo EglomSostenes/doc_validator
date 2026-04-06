@@ -21,6 +21,8 @@ class ValidationDocumentsController < ApplicationController
   end
 
   def create
+    @document = @candidate.validation_documents.new(document_params)
+
     ValidationDocuments::Create.call(
       candidate: @candidate,
       params: document_params,
@@ -29,9 +31,9 @@ class ValidationDocumentsController < ApplicationController
 
     redirect_to candidate_validation_documents_path(@candidate),
                 notice: "Documento enviado com sucesso"
-  rescue ActiveRecord::RecordInvalid
-    redirect_to new_candidate_validation_document_path(@candidate),
-                alert: "Erro ao enviar documento"
+  rescue ActiveRecord::RecordInvalid => e
+    @document = e.record
+    render :new, status: :unprocessable_entity
   end
 
   def approve

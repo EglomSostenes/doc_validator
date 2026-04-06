@@ -4,3 +4,160 @@ pt-BR:
       created: "enviou"
       approved: "aprovou"
       rejected: "rejeitou"
+
+  activerecord:
+    models:
+      company: "Empresa"
+      user: "Usuário"
+      candidate: "Candidato"
+      validation_document: "Documento"
+      document_activity: "Atividade"
+      outbox_event: "Evento"
+
+    attributes:
+      user:
+        name: "Nome"
+        email: "E-mail"
+        password: "Senha"
+        password_confirmation: "Confirmação de senha"
+        role: "Papel"
+        company: "Empresa"
+
+      candidate:
+        name: "Nome"
+        email: "E-mail"
+        phone: "Telefone"
+        desired_role: "Cargo desejado"
+        company: "Empresa"
+
+      validation_document:
+        file: "Arquivo"
+        document_type: "Tipo de documento"
+        description: "Descrição"
+        status: "Status"
+        candidate: "Candidato"
+
+      document_activity:
+        action: "Ação"
+        reason: "Motivo"
+        user: "Usuário"
+        validation_document: "Documento"
+
+      outbox_event:
+        event_type: "Tipo de evento"
+        payload: "Payload"
+        status: "Status"
+
+    errors:
+      models:
+        user:
+          attributes:
+            name:
+              blank: "não pode ficar em branco"
+            email:
+              blank: "não pode ficar em branco"
+              taken: "já está em uso"
+              invalid: "não é válido"
+            password:
+              blank: "não pode ficar em branco"
+              too_short: "é muito curta (mínimo de %{count} caracteres)"
+            password_confirmation:
+              confirmation: "não é igual à Senha"
+            role:
+              blank: "não pode ficar em branco"
+            company:
+              blank: "não pode ficar em branco"
+
+        candidate:
+          attributes:
+            name:
+              blank: "não pode ficar em branco"
+            email:
+              blank: "não pode ficar em branco"
+              taken: "já está em uso"
+              invalid: "não é válido"
+            phone:
+              blank: "não pode ficar em branco"
+            desired_role:
+              blank: "não pode ficar em branco"
+            company:
+              blank: "não pode ficar em branco"
+
+        validation_document:
+          attributes:
+            file:
+              blank: "não pode ficar em branco"
+            document_type:
+              blank: "não pode ficar em branco"
+              inclusion: "não é válido"
+            candidate:
+              blank: "não pode ficar em branco"
+
+        document_activity:
+          attributes:
+            action:
+              blank: "não pode ficar em branco"
+            user:
+              blank: "não pode ficar em branco"
+            validation_document:
+              blank: "não pode ficar em branco"
+
+        outbox_event:
+          attributes:
+            event_type:
+              blank: "não pode ficar em branco"
+            payload:
+              blank: "não pode ficar em branco"
+
+  errors:
+    messages:
+      blank: "não pode ficar em branco"
+      taken: "já está em uso"
+      invalid: "não é válido"
+      too_short: "é muito curta (mínimo de %{count} caracteres)"
+      too_long: "é muito longa (máximo de %{count} caracteres)"
+      confirmation: "não é igual a %{attribute}"
+      inclusion: "não está incluído na lista"
+      record_invalid: "A validação falhou: %{errors}"
+
+  devise:
+    sessions:
+      signed_in: "Login realizado com sucesso."
+      signed_out: "Saiu com sucesso."
+      already_signed_in: "Você já está logado."
+    passwords:
+      send_instructions: "Você receberá um e-mail com instruções para redefinir sua senha em breve."
+      updated: "Sua senha foi alterada com sucesso. Você está logado."
+      updated_not_active: "Sua senha foi alterada com sucesso."
+      send_paranoid_instructions: "Se o seu e-mail existir em nosso banco de dados, você receberá um link de recuperação de senha."
+      no_token: "Você não pode acessar esta página sem vir de um e-mail de redefinição de senha. Se você veio de um e-mail de redefinição de senha, certifique-se de usar a URL completa fornecida."
+    registrations:
+      signed_up: "Bem-vindo! Você se registrou com sucesso."
+      signed_up_but_unconfirmed: "Uma mensagem com um link de confirmação foi enviada para o seu endereço de e-mail."
+      updated: "Sua conta foi atualizada com sucesso."
+      destroyed: "Sua conta foi cancelada com sucesso."
+    confirmations:
+      send_instructions: "Você receberá um e-mail com instruções para confirmar sua conta em breve."
+      send_paranoid_instructions: "Se o seu e-mail existir em nosso banco de dados, você receberá um e-mail com instruções para confirmação em breve."
+      confirmed: "Sua conta foi confirmada com sucesso."
+    failure:
+      already_authenticated: "Você já está logado."
+      unauthenticated: "Você precisa fazer login ou se registrar antes de continuar."
+      unconfirmed: "Você precisa confirmar sua conta de e-mail antes de continuar."
+      locked: "Sua conta está bloqueada."
+      invalid: "E-mail ou senha inválidos."
+      last_attempt: "Você tem mais uma tentativa antes de sua conta ser bloqueada."
+      timeout: "Sua sessão expirou. Por favor, faça login novamente para continuar."
+      inactive: "Sua conta ainda não foi ativada."
+      not_found_in_database: "E-mail ou senha inválidos."
+    mailer:
+      confirmation_instructions:
+        subject: "Instruções de confirmação"
+      reset_password_instructions:
+        subject: "Instruções para redefinição de senha"
+      unlock_instructions:
+        subject: "Instruções para desbloqueio"
+      email_changed:
+        subject: "E-mail alterado"
+      password_change:
+        subject: "Senha alterada"
