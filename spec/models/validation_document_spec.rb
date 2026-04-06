@@ -53,4 +53,62 @@ RSpec.describe ValidationDocument, type: :model do
       expect(document).not_to be_valid
     end
   end
+
+  describe "validação de tipo de arquivo" do
+    it "aceita PDF" do
+      document.file.attach(
+        io: StringIO.new("%PDF-1.4 fake content"),
+        filename: "test.pdf",
+        content_type: "application/pdf"
+      )
+      expect(document).to be_valid
+    end
+
+    it "aceita imagem JPEG" do
+      document.file.attach(
+        io: StringIO.new("fake jpeg content"),
+        filename: "test.jpg",
+        content_type: "image/jpeg"
+      )
+      expect(document).to be_valid
+    end
+
+    it "aceita imagem PNG" do
+      document.file.attach(
+        io: StringIO.new("fake png content"),
+        filename: "test.png",
+        content_type: "image/png"
+      )
+      expect(document).to be_valid
+    end
+
+    it "aceita imagem WEBP" do
+      document.file.attach(
+        io: StringIO.new("fake webp content"),
+        filename: "test.webp",
+        content_type: "image/webp"
+      )
+      expect(document).to be_valid
+    end
+
+    it "rejeita arquivo executável" do
+      document.file.attach(
+        io: StringIO.new("fake executable"),
+        filename: "malicious.sh",
+        content_type: "application/x-sh"
+      )
+      expect(document).not_to be_valid
+      expect(document.errors[:file]).to include("deve ser PDF ou imagem (JPG, PNG, WEBP)")
+    end
+
+    it "rejeita arquivo de texto" do
+      document.file.attach(
+        io: StringIO.new("plain text content"),
+        filename: "doc.txt",
+        content_type: "text/plain"
+      )
+      expect(document).not_to be_valid
+      expect(document.errors[:file]).to include("deve ser PDF ou imagem (JPG, PNG, WEBP)")
+    end
+  end
 end
