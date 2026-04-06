@@ -21,7 +21,7 @@
         <div class="candidate-info">
           <p class="candidate-name"><%= c.name %></p>
           <p class="candidate-meta">
-            <%= pluralize(c.validation_documents.count, "documento") %>
+            <%= pluralize(c.validation_documents.size, "documento") %>
           </p>
         </div>
 
