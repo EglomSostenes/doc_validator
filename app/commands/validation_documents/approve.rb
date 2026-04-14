@@ -11,6 +11,7 @@ module ValidationDocuments
 
     def call
       transaction do
+        document.lock!
         ensure_pending!
         approve_document!
         log_approval!

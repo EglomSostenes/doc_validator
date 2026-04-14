@@ -47,6 +47,19 @@ RSpec.describe ValidationDocuments::Approve do
       call_service
       expect(OutboxEvent.last.event_type).to eq("document.approved")
     end
+
+    it "usa lock pessimista para evitar race condition" do
+      expect(document).to receive(:lock!).and_call_original
+      call_service
+    end
+
+    it "rejeita segunda aprovação simultânea" do
+      # Simula outro processo que já aprovou o documento
+      document.update!(status: :approved)
+
+      expect { call_service }
+        .to raise_error(ValidationDocuments::InvalidTransitionError)
+    end
   end
 
   describe "failure" do
