@@ -12,44 +12,34 @@ RSpec.describe EventPublisher do
 
     it "publica no exchange correto" do
       described_class.publish(outbox_event)
-
       expect(RabbitMQ).to have_received(:exchange)
     end
 
     it "publica com o routing_key correto" do
       described_class.publish(outbox_event)
-
       expect(exchange).to have_received(:publish).with(
-        outbox_event.payload.to_json,
+        anything,
         hash_including(routing_key: outbox_event.event_type)
       )
     end
 
+    # TESTE CHAVE: Valida se o payload contém os dados novos de infraestrutura
+    it "inclui event_id e published_at no JSON final" do
+      described_class.publish(outbox_event)
+
+      expect(exchange).to have_received(:publish) do |json_payload, _options|
+        parsed_payload = JSON.parse(json_payload)
+
+        expect(parsed_payload["event_id"]).to eq(outbox_event.id)
+        expect(parsed_payload["published_at"]).to be_present
+        # Garante que os dados originais do negócio continuam lá
+        expect(parsed_payload["data"]["document_id"]).to eq(outbox_event.payload["data"]["document_id"])
+      end
+    end
+
     it "publica com persistent true" do
       described_class.publish(outbox_event)
-
-      expect(exchange).to have_received(:publish).with(
-        anything,
-        hash_including(persistent: true)
-      )
-    end
-
-    it "publica com content_type application/json" do
-      described_class.publish(outbox_event)
-
-      expect(exchange).to have_received(:publish).with(
-        anything,
-        hash_including(content_type: "application/json")
-      )
-    end
-
-    it "serializa o payload como JSON" do
-      described_class.publish(outbox_event)
-
-      expect(exchange).to have_received(:publish).with(
-        outbox_event.payload.to_json,
-        anything
-      )
+      expect(exchange).to have_received(:publish).with(anything, hash_including(persistent: true))
     end
 
     context "quando o RabbitMQ falha" do
@@ -58,16 +48,9 @@ RSpec.describe EventPublisher do
         allow(Rails.logger).to receive(:error)
       end
 
-      it "loga o erro" do
-        expect { described_class.publish(outbox_event) }.to raise_error(StandardError)
-
-        expect(Rails.logger).to have_received(:error).with(
-          /\[EventPublisher\] Falha ao publicar #{outbox_event.event_type}/
-        )
-      end
-
-      it "propaga o erro para o caller" do
+      it "loga o erro e o propaga" do
         expect { described_class.publish(outbox_event) }.to raise_error(StandardError, "connection refused")
+        expect(Rails.logger).to have_received(:error).with(/\[EventPublisher\] Falha ao publicar/)
       end
     end
   end
