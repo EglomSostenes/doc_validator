@@ -7,41 +7,14 @@ module ValidationDocuments
       @user = user
     end
 
-    def call
-      document = nil
-      transaction do
-        document = build_and_save_document!
-        log_creation!(document)
-        record_outbox!(document)
-      end
-      ::OutboxRelayJob.perform_later
-      document
-    end
-
     private
 
-    attr_reader :candidate, :params, :user
+    attr_reader :candidate, :params
 
-    def build_and_save_document!
+    def perform_action!
       document = candidate.validation_documents.new(params)
       document.save!
       document
-    end
-
-    def log_creation!(document)
-      log_activity(
-        document: document,
-        user: user,
-        action: "created"
-      )
-    end
-
-    def record_outbox!(document)
-      ::OutboxEventRepository.record(
-        document: document,
-        user: user,
-        event: "created"
-      )
     end
   end
 end
