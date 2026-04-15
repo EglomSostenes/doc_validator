@@ -310,7 +310,7 @@ rejected → rejected  ❌ InvalidTransitionError
 
 O projeto implementa o **Outbox Pattern** para garantir que nenhum evento seja perdido, mesmo em caso de falha do RabbitMQ ou do worker.
 
-A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação** que a operação de negócio. Se a transação falhar, o evento também não é criado. Se o RabbitMQ estiver fora, o evento permanece em `pending` até ser publicado.
+A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação** que a operação de negócio. Se a transação falhar, o evento também não é criado. Se o RabbitMQ estiver fora, o evento permanece em `pending` até ser publicado com sucesso.
 
 ```
 ┌─────────────────────────────────────┐
@@ -326,16 +326,88 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 │         OutboxRelayJob              │
 │         (a cada 30 segundos)        │
 │                                     │
-│  busca outbox_events pending        │
+│  busca outbox_events publishable    │
 │  publica no RabbitMQ                │
+│  aguarda publisher confirm          │
 │  marca como published               │
 │                                     │
 └─────────────────────────────────────┘
 ```
 
+### Resiliência e Retry com Backoff Escalonado
+
+O sistema implementa uma política de retry automático com backoff escalonado para lidar com falhas transitórias no RabbitMQ (queda, reinicialização, instabilidade de rede).
+
+#### Campos de controle na tabela `outbox_events`
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `retry_count` | integer (default: 0) | Número de tentativas já realizadas |
+| `retry_after` | datetime (nullable) | Momento a partir do qual o evento pode ser retentado |
+
+#### Intervalos de retry
+
+```ruby
+RETRY_INTERVALS = [1.minute, 3.minutes, 5.minutes, 30.minutes, 1.hour].freeze
+MAX_RETRIES = 5
+```
+
+| Tentativa | Intervalo até próximo retry |
+|-----------|----------------------------|
+| 1ª falha  | 1 minuto                   |
+| 2ª falha  | 3 minutos                  |
+| 3ª falha  | 5 minutos                  |
+| 4ª falha  | 30 minutos                 |
+| 5ª falha  | — (marca como `failed`)    |
+
+#### Ciclo de vida de um evento com falhas
+
+```
+pending → falha → retry_count=1, retry_after=agora+1min,  status=pending
+pending → falha → retry_count=2, retry_after=agora+3min,  status=pending
+pending → falha → retry_count=3, retry_after=agora+5min,  status=pending
+pending → falha → retry_count=4, retry_after=agora+30min, status=pending
+pending → falha → retry_count=5,                          status=failed  ← definitivo
+```
+
+O scope `publishable` respeita o `retry_after`:
+
+```ruby
+scope :publishable, -> {
+  where(status: :pending)
+    .where("retry_after IS NULL OR retry_after <= ?", Time.current)
+    .order(created_at: :asc)
+}
+```
+
+O status `failed` tem significado permanente: o evento esgotou todas as tentativas e não será retentado automaticamente.
+
+### Publisher Confirms
+
+O `EventPublisher` utiliza **publisher confirms** do RabbitMQ para garantir que a mensagem foi realmente recebida pelo broker antes de marcar o evento como `published`. Caso o broker não confirme a entrega, um erro é lançado e o retry é acionado normalmente.
+
+```ruby
+raise "RabbitMQ não confirmou a entrega da mensagem" unless RabbitMQ.channel.wait_for_confirms
+```
+
+### Reconexão Automática
+
+O módulo `RabbitMQ` detecta conexões mortas antes de cada operação e as reconecta automaticamente. Em caso de erro, `RabbitMQ.reset!` descarta todo o estado cacheado (conexão, canal, exchange), garantindo que a próxima tentativa parta de uma conexão limpa.
+
+```ruby
+def self.reset!
+  @exchange = nil
+  @channel&.close rescue nil
+  @channel = nil
+  @connection&.close rescue nil
+  @connection = nil
+end
+```
+
 ### Exchange e routing keys
 
 - **Exchange:** `doc_validator.events` (topic, durable)
+- **Fila principal:** `doc_validator.main_queue` (durable, binding `document.#`)
 - **Routing keys:**
   - `document.created`
   - `document.approved`
@@ -347,6 +419,8 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 {
   "event": "document.approved",
   "timestamp": "2026-04-05T15:45:40Z",
+  "event_id": 42,
+  "published_at": "2026-04-05T15:45:40Z",
   "data": {
     "document_id": 3,
     "document_type": "curriculum",
@@ -358,6 +432,8 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
   }
 }
 ```
+
+> Os campos `event_id` e `published_at` são adicionados pelo `EventPublisher` no momento da publicação e não estão presentes no payload armazenado no banco.
 
 ### Consumindo eventos em outras linguagens
 
@@ -384,11 +460,13 @@ Publica eventos pendentes no RabbitMQ. Disparado de duas formas:
 1. **Imediatamente** após cada operação via `OutboxRelayJob.perform_later`
 2. **Periodicamente** via Solid Queue recurring (a cada 30 segundos) como fallback
 
+O job trata erros por evento de forma isolada — uma falha em um evento não interrompe o processamento dos demais.
+
 ### Agendamentos (recurring.yml)
 
 | Task | Frequência | O que faz |
 |------|------------|-----------|
-| `outbox_relay` | A cada 30 segundos | Publica OutboxEvents pendentes |
+| `outbox_relay` | A cada 30 segundos | Publica OutboxEvents pendentes e reprocessa retries agendados |
 | `outbox_cleanup` | Todo dia à meia-noite | Apaga OutboxEvents publicados há mais de 7 dias |
 | `clear_solid_queue_finished_jobs` | A cada hora no minuto 12 | Limpa jobs finalizados do Solid Queue |
 
@@ -402,14 +480,25 @@ Gerenciada pelo **Devise**. O fluxo padrão inclui login, logout e recuperação
 
 Configuração especial para Turbo: o `TurboFailureApp` no `config/initializers/devise.rb` garante que falhas de autenticação redirecionem corretamente em vez de tentar responder como Turbo Stream.
 
+### Rate Limiting no Login
+
+O endpoint de login possui proteção contra ataques de força bruta com dois limites independentes:
+
+| Tipo | Limite | Janela | Comportamento ao exceder |
+|------|--------|--------|--------------------------|
+| Por IP | 5 tentativas | — | Redireciona com alerta "Muitas tentativas de login por este IP" |
+| Por e-mail | 10 tentativas | — | Redireciona com alerta "Muitas tentativas para este e-mail" |
+
+A verificação por e-mail é **case insensitive**. IPs e e-mails diferentes têm contadores independentes.
+
 ### Papéis de usuário
 
-| Papel | Valor | Descrição |
+| Papel | Valor | Permissões |
 |-------|-------|-----------|
-| `admin` | 0 | Acesso total |
-| `analyst` | 1 | Acesso restrito |
+| `admin` | 0 | Acesso total, incluindo aprovar e rejeitar documentos |
+| `analyst` | 1 | Acesso de leitura, sem permissão para aprovação/rejeição |
 
-> **Atenção:** a autorização por papel ainda não está implementada nas actions de aprovação e rejeição — qualquer usuário autenticado da empresa pode executar essas ações. Esta é uma pendência de segurança conhecida.
+As actions `approve`, `reject`, `confirm_approve` e `confirm_reject` do `ValidationDocumentsController` exigem o papel `admin` via `before_action :require_admin!`.
 
 ---
 
@@ -425,36 +514,84 @@ spec/
 │       ├── base_spec.rb
 │       ├── create_spec.rb
 │       └── reject_spec.rb
+├── controllers/
+│   ├── application_controller_spec.rb
+│   ├── candidates_controller_spec.rb
+│   └── validation_documents_controller_spec.rb
 ├── factories/
-│   └── outbox_events.rb
+│   ├── candidates.rb
+│   ├── companies.rb
+│   ├── document_activities.rb
+│   ├── outbox_events.rb
+│   ├── users.rb
+│   └── validation_documents.rb
 ├── jobs/
 │   └── outbox_relay_job_spec.rb
 ├── models/
-│   └── outbox_event_spec.rb
+│   ├── candidate_spec.rb
+│   ├── company_spec.rb
+│   ├── document_activity_spec.rb
+│   ├── outbox_event_spec.rb
+│   ├── user_spec.rb
+│   └── validation_document_spec.rb
 ├── repositories/
 │   └── outbox_event_repository_spec.rb
-└── services/
-    └── event_publisher_spec.rb
+├── requests/
+│   ├── sessions_spec.rb
+│   └── validation_documents/
+│       └── reject_spec.rb
+├── services/
+│   └── event_publisher_spec.rb
+└── support/
+    ├── controller_testing.rb
+    ├── devise.rb
+    ├── factory_bot.rb
+    ├── factory_bot_lint.rb
+    ├── file_upload.rb
+    └── rabbitmq_mock.rb
+```
+
+### Mock do RabbitMQ
+
+O arquivo `spec/support/rabbitmq_mock.rb` impede que qualquer teste tente se conectar ao RabbitMQ real:
+
+```ruby
+RSpec.configure do |config|
+  config.before(:each) do
+    allow(Bunny).to receive(:new).and_return(double("Bunny::Session", start: true, create_channel: double("Channel")))
+    allow(RabbitMQ).to receive(:setup_queues).and_return(true)
+  end
+end
+```
+
+Nos specs de `EventPublisher` e `OutboxRelayJob`, o `channel` também é mockado para suportar o `wait_for_confirms`:
+
+```ruby
+let(:channel) { instance_double(Bunny::Channel) }
+before do
+  allow(RabbitMQ).to receive(:channel).and_return(channel)
+  allow(channel).to receive(:wait_for_confirms).and_return(true)
+end
 ```
 
 ### Executando
 
 ```bash
 # Todos os testes
-bundle exec rspec
+docker compose exec web bundle exec rspec
 
 # Com lint (Rubocop + Brakeman + Bundler Audit)
-LINT=true bundle exec rspec
+docker compose exec web env LINT=true bundle exec rspec
 
-# Via Docker
-docker compose exec web bundle exec rspec
+# Teste específico
+docker compose exec web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
 ```
 
 ### Cobertura atual
 
-- 141 exemplos, 0 falhas
-- Commands, jobs, models, repositories e services cobertos
-- Controllers e system specs pendentes
+- ~185 exemplos, 0 falhas
+- Commands, controllers, jobs, models, repositories, requests e services cobertos
+- System specs (Capybara) pendentes
 
 ---
 
@@ -467,7 +604,7 @@ docker compose exec web bundle exec rspec
 | `web` | doc_validator-web | 3000 | Aplicação Rails |
 | `worker` | doc_validator-worker | — | Solid Queue worker |
 | `db` | postgres:16-alpine | 5433→5432 | PostgreSQL |
-| `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ |
+| `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ com painel de gestão |
 
 ### Volumes persistentes
 
@@ -486,6 +623,31 @@ Na inicialização de cada container o entrypoint:
 2. Cria o banco se não existir (`db:create`)
 3. Roda migrations pendentes (`db:migrate`)
 4. Cria as tabelas do Solid Queue se não existirem (carrega `db/queue_schema.rb`)
+
+### Comandos úteis
+
+```bash
+# Subir todos os serviços
+docker compose up -d
+
+# Derrubar e subir apenas o RabbitMQ (útil para testar retry)
+docker compose stop rabbitmq
+docker compose start rabbitmq
+
+# Rodar migrations
+docker compose exec web rails db:migrate
+
+# Acessar o console Rails
+docker compose exec web rails console
+
+# Ver logs da aplicação
+docker compose logs web --tail=50 -f
+
+# Verificar estado dos OutboxEvents
+# No console Rails:
+# OutboxEvent.group(:status).count
+# OutboxEvent.where(status: :failed).pluck(:id, :event_type, :retry_count)
+```
 
 ---
 
@@ -517,18 +679,23 @@ Em produção o Active Storage deve ser configurado para usar um storage externo
 config.active_storage.service = :amazon
 ```
 
-### Segurança pendente
+### Segurança
 
-- Implementar autorização por papel (`role`) para aprovação/rejeição
-- Configurar rate limiting no endpoint de login
-- Configurar HTTPS obrigatório
+- Rate limiting no login já implementado (por IP e por e-mail)
+- Autorização por papel (`role`) já implementada para aprovação/rejeição via `require_admin!`
+- Configurar HTTPS obrigatório em produção
 - Revisar headers de segurança (CSP, HSTS)
 
 ### Performance
 
-- Adicionar índices nas colunas de filtro (`status`, `document_type`) conforme volumetria crescer
+- Índices já presentes em `validation_documents` nas colunas `status` e `document_type`
+- Monitorar o tamanho da tabela `outbox_events` e ajustar o intervalo de limpeza conforme volumetria
+- Eventos com `status: failed` devem ser monitorados — considerar alertas quando o volume crescer
 - Considerar cache de consultas frequentes com Solid Cache
-- Monitorar o tamanho da tabela `outbox_events` e ajustar o intervalo de limpeza
+
+### Monitoramento de eventos falhos
+
+Em produção é recomendável configurar um alerta quando `OutboxEvent.failed.count` crescer acima de um threshold, indicando problemas persistentes na conexão com o RabbitMQ ou no payload dos eventos.
 
 ### Proxy reverso
 
