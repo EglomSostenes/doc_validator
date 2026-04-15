@@ -6,22 +6,20 @@ module ValidationDocuments
       @reason = reason
     end
 
-    def call
-      transaction do
-        document.lock!
-        ensure_pending!
-        ensure_reason!
-        reject_document!
-        log_rejection!
-        record_outbox!
-      end
-      ::OutboxRelayJob.perform_later
-      document
-    end
-
     private
 
-    attr_reader :document, :user, :reason
+    attr_reader :document
+
+    def run_validations!
+      document.lock!
+      ensure_pending!
+      ensure_reason!
+    end
+
+    def perform_action!
+      document.update!(status: :rejected)
+      document
+    end
 
     def ensure_pending!
       return if document.status_pending?
@@ -31,28 +29,6 @@ module ValidationDocuments
 
     def ensure_reason!
       raise MissingReasonError, "Reason is required" if reason.blank?
-    end
-
-    def reject_document!
-      document.update!(status: :rejected)
-    end
-
-    def log_rejection!
-      log_activity(
-        document: document,
-        user: user,
-        action: :rejected,
-        reason: reason
-      )
-    end
-
-    def record_outbox!
-      ::OutboxEventRepository.record(
-        document: document,
-        user: user,
-        event: "rejected",
-        reason: reason
-      )
     end
   end
 end
