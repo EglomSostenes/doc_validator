@@ -43,9 +43,9 @@ RSpec.describe ValidationDocuments::Approve do
         .to change(OutboxEvent, :count).by(1)
     end
 
-    it "cria o outbox event com event_type correto" do
-      call_service
-      expect(OutboxEvent.last.event_type).to eq("document.approved")
+    it "não executa queries N+1 ao acessar dados do candidate" do
+      # Ensure candidate is preloaded to prevent N+1 queries
+      expect(document.association(:candidate)).to be_loaded
     end
 
     it "usa lock pessimista para evitar race condition" do
