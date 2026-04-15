@@ -56,13 +56,19 @@ RSpec.describe OutboxRelayJob, type: :job do
     context "quando a publicação falha" do
       before do
         allow(EventPublisher).to receive(:publish).and_raise(StandardError, "connection refused")
+        allow(Rails.logger).to receive(:error)
       end
 
-      it "marca o evento como failed" do
+      it "marca o evento como pending com retry agendado na primeira falha" do
         described_class.new.perform
 
-        expect(pending_event_1.reload).to be_failed
-        expect(pending_event_2.reload).to be_failed
+        expect(pending_event_1.reload).to be_pending
+        expect(pending_event_1.reload.retry_count).to eq(1)
+        expect(pending_event_1.reload.retry_after).to be_present
+
+        expect(pending_event_2.reload).to be_pending
+        expect(pending_event_2.reload.retry_count).to eq(1)
+        expect(pending_event_2.reload.retry_after).to be_present
       end
 
       it "não atualiza published_at" do
@@ -73,8 +79,6 @@ RSpec.describe OutboxRelayJob, type: :job do
       end
 
       it "loga o erro" do
-        allow(Rails.logger).to receive(:error)
-
         described_class.new.perform
 
         expect(Rails.logger).to have_received(:error).with(
@@ -87,6 +91,16 @@ RSpec.describe OutboxRelayJob, type: :job do
 
         expect(EventPublisher).to have_received(:publish).with(pending_event_1)
         expect(EventPublisher).to have_received(:publish).with(pending_event_2)
+      end
+
+      it "marca como failed ao esgotar as tentativas" do
+        pending_event_1.update!(retry_count: OutboxEvent::MAX_RETRIES - 1)
+        pending_event_2.update!(retry_count: OutboxEvent::MAX_RETRIES - 1)
+
+        described_class.new.perform
+
+        expect(pending_event_1.reload).to be_failed
+        expect(pending_event_2.reload).to be_failed
       end
     end
   end

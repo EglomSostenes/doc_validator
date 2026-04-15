@@ -7,8 +7,12 @@ class EventPublisher
       persistent:   true,
       content_type: "application/json"
     )
+
+    raise "RabbitMQ não confirmou a entrega da mensagem" unless RabbitMQ.channel.wait_for_confirms
+
   rescue => e
     Rails.logger.error("[EventPublisher] Falha ao publicar #{outbox_event.event_type}: #{e.message}")
+    RabbitMQ.reset!  # ← limpa tudo, próxima tentativa reconecta do zero
     raise
   end
 
