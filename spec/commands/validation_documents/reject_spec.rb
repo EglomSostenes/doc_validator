@@ -57,7 +57,7 @@ RSpec.describe ValidationDocuments::Reject do
       document.update!(status: :rejected)
 
       expect { call_service }
-        .to raise_error(ValidationDocuments::Reject::InvalidTransitionError)
+        .to raise_error(ValidationDocuments::InvalidTransitionError)
     end
   end
 
@@ -67,13 +67,13 @@ RSpec.describe ValidationDocuments::Reject do
 
       it "levanta erro de transição" do
         expect { call_service }
-          .to raise_error(ValidationDocuments::Reject::InvalidTransitionError)
+          .to raise_error(ValidationDocuments::InvalidTransitionError)
       end
 
       it "não altera nada" do
         begin
           call_service
-        rescue ValidationDocuments::Reject::InvalidTransitionError
+        rescue ValidationDocuments::InvalidTransitionError
         end
 
         expect(document.reload.status).to eq("approved")
@@ -83,7 +83,7 @@ RSpec.describe ValidationDocuments::Reject do
         expect {
           begin
             call_service
-          rescue ValidationDocuments::Reject::InvalidTransitionError
+          rescue ValidationDocuments::InvalidTransitionError
           end
         }.not_to change(OutboxEvent, :count)
       end
@@ -94,13 +94,13 @@ RSpec.describe ValidationDocuments::Reject do
 
       it "levanta erro de transição" do
         expect { call_service }
-          .to raise_error(ValidationDocuments::Reject::InvalidTransitionError)
+          .to raise_error(ValidationDocuments::InvalidTransitionError)
       end
 
       it "não altera nada" do
         begin
           call_service
-        rescue ValidationDocuments::Reject::InvalidTransitionError
+        rescue ValidationDocuments::InvalidTransitionError
         end
 
         expect(document.reload.status).to eq("rejected")
@@ -110,7 +110,7 @@ RSpec.describe ValidationDocuments::Reject do
         expect {
           begin
             call_service
-          rescue ValidationDocuments::Reject::InvalidTransitionError
+          rescue ValidationDocuments::InvalidTransitionError
           end
         }.not_to change(OutboxEvent, :count)
       end
@@ -122,14 +122,14 @@ RSpec.describe ValidationDocuments::Reject do
 
       it "levanta erro" do
         expect { call_service }
-          .to raise_error(ValidationDocuments::Reject::MissingReasonError)
+          .to raise_error(ValidationDocuments::MissingReasonError)
       end
 
       it "não cria outbox event" do
         expect {
           begin
             call_service
-          rescue ValidationDocuments::Reject::MissingReasonError
+          rescue ValidationDocuments::MissingReasonError
           end
         }.not_to change(OutboxEvent, :count)
       end
