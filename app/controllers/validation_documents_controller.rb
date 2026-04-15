@@ -45,6 +45,9 @@ class ValidationDocumentsController < ApplicationController
 
     redirect_to candidate_validation_documents_path(@candidate),
                 notice: "Documento aprovado"
+  rescue ValidationDocuments::InvalidTransitionError
+    redirect_to candidate_validation_documents_path(@candidate),
+                alert: "Documento não pode ser aprovado"
   rescue ActiveRecord::RecordInvalid
     redirect_to candidate_validation_documents_path(@candidate),
                 alert: "Erro ao aprovar documento"
@@ -60,11 +63,11 @@ class ValidationDocumentsController < ApplicationController
     redirect_to candidate_validation_documents_path(@candidate),
                 alert: "Documento rejeitado"
 
-  rescue ValidationDocuments::Reject::MissingReasonError
+  rescue ValidationDocuments::MissingReasonError
     redirect_to candidate_validation_documents_path(@candidate),
                 alert: "Motivo da rejeição é obrigatório"
 
-  rescue ValidationDocuments::Reject::InvalidTransitionError
+  rescue ValidationDocuments::InvalidTransitionError
     redirect_to candidate_validation_documents_path(@candidate),
                 alert: "Documento não pode ser rejeitado"
 

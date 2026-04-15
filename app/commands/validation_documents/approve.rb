@@ -1,7 +1,5 @@
 # app/commands/validation_documents/approve.rb
 module ValidationDocuments
-  class InvalidTransitionError < StandardError; end
-
   class Approve < Base
     def initialize(document:, user:, reason: nil)
       @document = document

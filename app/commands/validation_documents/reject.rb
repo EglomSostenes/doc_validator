@@ -1,8 +1,5 @@
 module ValidationDocuments
   class Reject < Base
-    class InvalidTransitionError < StandardError; end
-    class MissingReasonError < StandardError; end
-
     def initialize(document:, user:, reason:)
       @document = document
       @user = user
