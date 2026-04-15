@@ -93,7 +93,7 @@ class ValidationDocumentsController < ApplicationController
   end
 
   def set_document
-    @document = @candidate.validation_documents.find(params[:id])
+    @document = @candidate.validation_documents.includes(:candidate).find(params[:id])
   end
 
   def document_params
@@ -102,6 +102,7 @@ class ValidationDocumentsController < ApplicationController
 
   def filter_documents
     @candidate.validation_documents
+      .includes(:candidate)  # Prevent N+1 queries when commands access candidate data
       .then { |q| params[:q].present?             ? q.where("description LIKE ?", "%#{params[:q]}%") : q }
       .then { |q| params[:status].present?        ? q.where(status: params[:status]) : q }
       .then { |q| params[:document_type].present? ? q.where(document_type: params[:document_type]) : q }

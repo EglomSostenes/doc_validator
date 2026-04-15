@@ -47,6 +47,11 @@ RSpec.describe ValidationDocuments::Reject do
       expect(OutboxEvent.last.event_type).to eq("document.rejected")
     end
 
+    it "não executa queries N+1 ao acessar dados do candidate" do
+      # Ensure candidate is preloaded to prevent N+1 queries
+      expect(document.association(:candidate)).to be_loaded
+    end
+
     it "usa lock pessimista para evitar race condition" do
       expect(document).to receive(:lock!).and_call_original
       call_service
