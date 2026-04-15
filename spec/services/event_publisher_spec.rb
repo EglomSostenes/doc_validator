@@ -4,10 +4,13 @@ RSpec.describe EventPublisher do
   describe ".publish" do
     let(:outbox_event) { create(:outbox_event) }
     let(:exchange)     { instance_double(Bunny::Exchange) }
+    let(:channel)      { instance_double(Bunny::Channel) }
 
     before do
       allow(RabbitMQ).to receive(:exchange).and_return(exchange)
+      allow(RabbitMQ).to receive(:channel).and_return(channel)
       allow(exchange).to receive(:publish)
+      allow(channel).to receive(:wait_for_confirms).and_return(true)
     end
 
     it "publica no exchange correto" do
@@ -23,7 +26,6 @@ RSpec.describe EventPublisher do
       )
     end
 
-    # TESTE CHAVE: Valida se o payload contém os dados novos de infraestrutura
     it "inclui event_id e published_at no JSON final" do
       described_class.publish(outbox_event)
 
@@ -32,7 +34,6 @@ RSpec.describe EventPublisher do
 
         expect(parsed_payload["event_id"]).to eq(outbox_event.id)
         expect(parsed_payload["published_at"]).to be_present
-        # Garante que os dados originais do negócio continuam lá
         expect(parsed_payload["data"]["document_id"]).to eq(outbox_event.payload["data"]["document_id"])
       end
     end
@@ -42,9 +43,23 @@ RSpec.describe EventPublisher do
       expect(exchange).to have_received(:publish).with(anything, hash_including(persistent: true))
     end
 
+    context "quando o RabbitMQ não confirma a entrega" do
+      before do
+        allow(channel).to receive(:wait_for_confirms).and_return(false)
+        allow(RabbitMQ).to receive(:reset!)
+        allow(Rails.logger).to receive(:error)
+      end
+
+      it "loga o erro e o propaga" do
+        expect { described_class.publish(outbox_event) }.to raise_error(RuntimeError, /não confirmou/)
+        expect(Rails.logger).to have_received(:error).with(/\[EventPublisher\] Falha ao publicar/)
+      end
+    end
+
     context "quando o RabbitMQ falha" do
       before do
         allow(exchange).to receive(:publish).and_raise(StandardError, "connection refused")
+        allow(RabbitMQ).to receive(:reset!)
         allow(Rails.logger).to receive(:error)
       end
 
