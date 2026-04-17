@@ -9,6 +9,7 @@ Sistema de validação de documentos de candidatos com arquitetura orientada a e
 - **PostgreSQL** 16
 - **RabbitMQ** 3 (com management UI)
 - **Solid Queue** (jobs assíncronos)
+- **Nginx** (proxy reverso com HTTPS)
 - **Docker** + **Docker Compose**
 
 ---
@@ -53,7 +54,70 @@ RAILS_MASTER_KEY=          # conteúdo de config/master.key
 SECRET_KEY_BASE=           # gerado com: bundle exec rails secret
 ```
 
-### 3. Build e inicialização
+### 3. Gere os certificados HTTPS locais
+
+> ⚠️ Cada desenvolvedor deve gerar seus próprios certificados. Os arquivos **não devem ser versionados**.
+
+#### 3.1. Instale as dependências
+
+```bash
+sudo apt update
+sudo apt install -y libnss3-tools curl
+```
+
+#### 3.2. Instale o mkcert
+
+```bash
+curl -L https://github.com/FiloSottile/mkcert/releases/latest/download/mkcert-v1.4.4-linux-amd64 -o mkcert
+chmod +x mkcert
+sudo mv mkcert /usr/local/bin/
+mkcert --version
+```
+
+#### 3.3. Instale a autoridade certificadora local (CA)
+
+```bash
+mkcert -install
+```
+
+Esse passo é essencial: faz o navegador confiar nos certificados gerados localmente.
+
+#### 3.4. Gere os certificados
+
+Na raiz do projeto:
+
+```bash
+mkdir -p docker/certs
+cd docker/certs
+
+mkcert localhost 127.0.0.1
+```
+
+> O mkcert pode gerar nomes com `+1`. Se isso acontecer, renomeie para manter consistência:
+>
+> ```bash
+> mv localhost+1.pem localhost.pem
+> mv localhost+1-key.pem localhost-key.pem
+> ```
+
+#### 3.5. Ajuste as permissões
+
+```bash
+chmod 644 docker/certs/*
+```
+
+#### 3.6. Estrutura esperada
+
+```
+docker/
+  nginx/
+    nginx.conf
+  certs/
+    localhost.pem
+    localhost-key.pem
+```
+
+### 4. Build e inicialização
 
 ```bash
 docker compose up --build
@@ -61,7 +125,7 @@ docker compose up --build
 
 Na primeira execução o banco será criado e as migrations executadas automaticamente.
 
-### 4. Popule o banco com dados iniciais
+### 5. Popule o banco com dados iniciais
 
 Em outro terminal:
 
@@ -76,13 +140,15 @@ Isso cria a empresa e o usuário admin padrão:
 | E-mail | admin@docvalidator.com |
 | Senha | senha123 |
 
-### 5. Acesse a aplicação
+### 6. Acesse a aplicação
 
 | Serviço | URL |
 |---------|-----|
-| Aplicação | http://localhost:3000 |
+| Aplicação (HTTPS) | https://localhost |
 | RabbitMQ Management | http://localhost:15672 |
 | E-mails (desenvolvimento) | http://localhost:3000/letter_opener |
+
+> HTTP (`http://localhost`) é redirecionado automaticamente para HTTPS. O navegador deve exibir conexão segura sem warnings.
 
 ---
 
@@ -131,6 +197,9 @@ docker compose logs -f web
 
 # Apenas o worker (Solid Queue)
 docker compose logs -f worker
+
+# Apenas o Nginx
+docker compose logs -f nginx
 ```
 
 ---
@@ -161,21 +230,21 @@ LINT=true bundle exec rspec
 
 ### Acessando o painel
 
-Acessa `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`).
+Acesse `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`).
 
 ### Criando uma fila para visualizar mensagens
 
 1. **Queues & Streams** → **Add a new queue**
    - Name: `doc_validator.all`
    - Durability: `Durable`
-   - Clica em **Add queue**
+   - Clique em **Add queue**
 
-2. Clica na fila criada → **Bindings** → **Add binding from this queue**
+2. Clique na fila criada → **Bindings** → **Add binding from this queue**
    - From exchange: `doc_validator.events`
    - Routing key: `document.*`
-   - Clica em **Bind**
+   - Clique em **Bind**
 
-3. Para ver as mensagens: **Get messages** → ajusta o campo **Messages** para a quantidade desejada → **Get Message(s)**
+3. Para ver as mensagens: **Get messages** → ajuste o campo **Messages** para a quantidade desejada → **Get Message(s)**
 
 ### Eventos publicados
 
@@ -205,9 +274,9 @@ http://localhost:3000/letter_opener
 
 Para testar o fluxo de recuperação de senha:
 
-1. Acessa `http://localhost:3000/users/password/new`
-2. Preenche o e-mail e clica em **Enviar instruções**
-3. Acessa `http://localhost:3000/letter_opener` para visualizar o e-mail com o link de redefinição
+1. Acesse `http://localhost:3000/users/password/new`
+2. Preencha o e-mail e clique em **Enviar instruções**
+3. Acesse `http://localhost:3000/letter_opener` para visualizar o e-mail com o link de redefinição
 
 ---
 
@@ -260,4 +329,40 @@ E execute:
 
 ```bash
 docker compose up --build
+```
+
+---
+
+## Troubleshooting
+
+**Certificado não confiável no navegador**
+
+Execute novamente e reinicie o navegador:
+
+```bash
+mkcert -install
+```
+
+**Nginx não inicia**
+
+```bash
+docker logs nginx
+```
+
+**Erro de conexão HTTPS**
+
+Verifique se os arquivos de certificado existem:
+
+```bash
+ls docker/certs
+```
+
+---
+
+## .gitignore
+
+Certifique-se de que os certificados locais não sejam versionados:
+
+```
+docker/certs/*
 ```

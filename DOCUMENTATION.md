@@ -75,6 +75,7 @@ Company
 | Solid Queue | — | Processamento de jobs assíncronos |
 | Solid Cache | — | Cache em banco de dados |
 | Solid Cable | — | Action Cable em banco de dados |
+| Nginx | — | Proxy reverso com HTTPS |
 | Devise | — | Autenticação de usuários |
 | Bunny | — | Client Ruby para RabbitMQ |
 | Kaminari | — | Paginação |
@@ -90,7 +91,7 @@ Company
 | Necessidade | Opção Recomendada | Alternativa |
 |-------------|------------------|-------------|
 | Servidor web | Puma (já incluso) | Passenger |
-| Proxy reverso | Nginx | Caddy |
+| Proxy reverso | Nginx (já incluso) | Caddy |
 | Deploy | Kamal (já incluso) | Render, Fly.io |
 | Armazenamento de arquivos | Amazon S3 | Google Cloud Storage |
 | E-mail transacional | SendGrid | Mailgun, Postmark |
@@ -605,6 +606,80 @@ docker compose exec web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
 | `worker` | doc_validator-worker | — | Solid Queue worker |
 | `db` | postgres:16-alpine | 5433→5432 | PostgreSQL |
 | `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ com painel de gestão |
+| `nginx` | nginx:alpine | 80, 443 | Proxy reverso com HTTPS |
+
+### Nginx e HTTPS
+
+O Nginx atua como proxy reverso na frente do Puma, terminando TLS e redirecionando automaticamente todo tráfego HTTP para HTTPS. O Rails roda internamente na porta 3000 sem expor essa porta diretamente ao host.
+
+```
+Cliente
+  ↓ HTTPS :443
+Nginx (termina TLS, proxy_pass)
+  ↓ HTTP :3000
+Rails (Puma)
+```
+
+#### Estrutura de arquivos
+
+```
+docker/
+  nginx/
+    nginx.conf        # Configuração do proxy reverso
+  certs/
+    localhost.pem     # Certificado (não versionado)
+    localhost-key.pem # Chave privada (não versionado)
+```
+
+#### Geração de certificados locais com mkcert
+
+Cada desenvolvedor deve gerar seus próprios certificados. Os arquivos **não devem ser versionados** — adicione `docker/certs/*` ao `.gitignore`.
+
+**1. Instale as dependências**
+
+```bash
+sudo apt update
+sudo apt install -y libnss3-tools curl
+```
+
+**2. Instale o mkcert**
+
+```bash
+curl -L https://github.com/FiloSottile/mkcert/releases/latest/download/mkcert-v1.4.4-linux-amd64 -o mkcert
+chmod +x mkcert
+sudo mv mkcert /usr/local/bin/
+mkcert --version
+```
+
+**3. Instale a autoridade certificadora local (CA)**
+
+```bash
+mkcert -install
+```
+
+Esse passo faz o navegador confiar nos certificados gerados localmente. Deve ser executado uma única vez por máquina.
+
+**4. Gere os certificados**
+
+```bash
+mkdir -p docker/certs
+cd docker/certs
+
+mkcert localhost 127.0.0.1
+```
+
+> O mkcert pode gerar nomes com `+1`. Se isso acontecer, renomeie para manter consistência:
+>
+> ```bash
+> mv localhost+1.pem localhost.pem
+> mv localhost+1-key.pem localhost-key.pem
+> ```
+
+**5. Ajuste as permissões**
+
+```bash
+chmod 644 docker/certs/*
+```
 
 ### Volumes persistentes
 
@@ -633,6 +708,9 @@ docker compose up -d
 # Derrubar e subir apenas o RabbitMQ (útil para testar retry)
 docker compose stop rabbitmq
 docker compose start rabbitmq
+
+# Ver logs do Nginx
+docker compose logs nginx --tail=50 -f
 
 # Rodar migrations
 docker compose exec web rails db:migrate
@@ -683,7 +761,7 @@ config.active_storage.service = :amazon
 
 - Rate limiting no login já implementado (por IP e por e-mail)
 - Autorização por papel (`role`) já implementada para aprovação/rejeição via `require_admin!`
-- Configurar HTTPS obrigatório em produção
+- HTTPS já configurado via Nginx — em produção, substituir os certificados mkcert por certificados válidos (Let's Encrypt ou emitidos por CA comercial)
 - Revisar headers de segurança (CSP, HSTS)
 
 ### Performance
@@ -699,7 +777,4 @@ Em produção é recomendável configurar um alerta quando `OutboxEvent.failed.c
 
 ### Proxy reverso
 
-Recomendado Nginx ou Caddy na frente do Puma para:
-- Terminar SSL/TLS
-- Servir assets estáticos diretamente
-- Rate limiting no nível de infraestrutura
+O Nginx já está configurado no ambiente local. Em produção, o mesmo setup pode ser aproveitado substituindo os certificados mkcert por certificados válidos e ajustando o `nginx.conf` com o domínio real. Alternativas incluem Caddy (com renovação automática via Let's Encrypt nativa) e terminação TLS no load balancer do provedor de nuvem.
