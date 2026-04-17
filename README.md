@@ -208,13 +208,14 @@ docker compose logs -f nginx
 
 ```bash
 # Sem lint
-docker compose exec web bundle exec rspec
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
 
 # Com lint
 docker compose exec web bundle exec rspec LINT=true
 
 # Arquivo específico
-docker compose exec web bundle exec rspec spec/models/outbox_event_spec.rb
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/models/outbox_event_spec.rb
+
 ```
 
 Localmente (sem Docker):

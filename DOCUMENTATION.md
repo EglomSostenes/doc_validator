@@ -579,13 +579,13 @@ end
 
 ```bash
 # Todos os testes
-docker compose exec web bundle exec rspec
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
 
 # Com lint (Rubocop + Brakeman + Bundler Audit)
 docker compose exec web env LINT=true bundle exec rspec
 
 # Teste específico
-docker compose exec web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
 ```
 
 ### Cobertura atual
