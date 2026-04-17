@@ -33,7 +33,7 @@ class ValidationDocumentsController < ApplicationController
                 notice: "Documento enviado com sucesso"
   rescue ActiveRecord::RecordInvalid => e
     @document = e.record
-    render :new, status: :unprocessable_entity
+    render :new, status: :unprocessable_content
   end
 
   def approve

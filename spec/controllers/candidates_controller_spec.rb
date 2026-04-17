@@ -75,7 +75,7 @@ RSpec.describe CandidatesController, type: :controller do
       it "renderiza new com status 422" do
         post :create, params: invalid_params
         expect(response).to render_template(:new)
-        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response).to have_http_status(:unprocessable_content)
       end
     end
   end
@@ -123,7 +123,7 @@ RSpec.describe CandidatesController, type: :controller do
       it "renderiza edit com status 422" do
         patch :update, params: invalid_params
         expect(response).to render_template(:edit)
-        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response).to have_http_status(:unprocessable_content)
       end
     end
   end

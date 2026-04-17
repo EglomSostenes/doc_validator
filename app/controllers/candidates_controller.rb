@@ -20,7 +20,7 @@ class CandidatesController < ApplicationController
     if @candidate.update(candidate_params)
       redirect_to @candidate, notice: "Candidato atualizado com sucesso"
     else
-      render :edit, status: :unprocessable_entity
+      render :edit, status: :unprocessable_content
     end
   end
 
@@ -30,7 +30,7 @@ class CandidatesController < ApplicationController
     if @candidate.save
       redirect_to @candidate
     else
-      render :new, status: :unprocessable_entity
+      render :new, status: :unprocessable_content
     end
   end
 
