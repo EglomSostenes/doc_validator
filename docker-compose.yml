@@ -59,7 +59,8 @@ services:
         condition: service_healthy
     stdin_open: true
     tty: true
-
+    command: bin/rails server -b 0.0.0.0 -p 3000
+    
   worker:
     build:
       context: .
@@ -87,6 +88,7 @@ services:
   
   nginx:
     image: nginx:alpine
+    container_name: nginx
     ports:
       - "80:80"
       - "443:443"
@@ -94,7 +96,14 @@ services:
       - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./docker/certs:/certs:ro
     depends_on:
-      - web
+      web:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "-qO-", "https://localhost"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
 
 volumes:
   postgres_data:
