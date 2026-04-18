@@ -111,4 +111,99 @@ RSpec.describe ValidationDocument, type: :model do
       expect(document.errors[:file]).to include("deve ser PDF ou imagem (JPG, PNG, WEBP)")
     end
   end
+
+  describe "#approve!" do
+    context "quando o documento está pendente" do
+      it "muda o status para approved" do
+        document.save!
+        document.approve!
+        expect(document.reload).to be_status_approved
+      end
+    end
+
+    context "quando o documento não está pendente" do
+      it "levanta InvalidTransitionError se já aprovado" do
+        document.save!
+        document.update!(status: :approved)
+
+        expect { document.approve! }
+          .to raise_error(ValidationDocuments::InvalidTransitionError, /must be pending/)
+      end
+
+      it "levanta InvalidTransitionError se já rejeitado" do
+        document.save!
+        document.update!(status: :rejected)
+
+        expect { document.approve! }
+          .to raise_error(ValidationDocuments::InvalidTransitionError, /must be pending/)
+      end
+
+      it "não altera o status" do
+        document.save!
+        document.update!(status: :rejected)
+
+        expect { document.approve! rescue nil }
+          .not_to change { document.reload.status }
+      end
+    end
+  end
+
+  describe "#reject!" do
+    context "quando o documento está pendente e o motivo é informado" do
+      it "muda o status para rejected" do
+        document.save!
+        document.reject!("documento ilegível")
+        expect(document.reload).to be_status_rejected
+      end
+    end
+
+    context "quando o motivo está ausente" do
+      it "levanta MissingReasonError com reason nil" do
+        document.save!
+
+        expect { document.reject!(nil) }
+          .to raise_error(ValidationDocuments::MissingReasonError, /Reason is required/)
+      end
+
+      it "levanta MissingReasonError com reason em branco" do
+        document.save!
+
+        expect { document.reject!("") }
+          .to raise_error(ValidationDocuments::MissingReasonError, /Reason is required/)
+      end
+
+      it "não altera o status" do
+        document.save!
+
+        expect { document.reject!("") rescue nil }
+          .not_to change { document.reload.status }
+      end
+    end
+
+    context "quando o documento não está pendente" do
+      it "levanta InvalidTransitionError se já aprovado" do
+        document.save!
+        document.update!(status: :approved)
+
+        expect { document.reject!("motivo") }
+          .to raise_error(ValidationDocuments::InvalidTransitionError, /must be pending/)
+      end
+
+      it "levanta InvalidTransitionError se já rejeitado" do
+        document.save!
+        document.update!(status: :rejected)
+
+        expect { document.reject!("motivo") }
+          .to raise_error(ValidationDocuments::InvalidTransitionError, /must be pending/)
+      end
+
+      it "não altera o status" do
+        document.save!
+        document.update!(status: :approved)
+
+        expect { document.reject!("motivo") rescue nil }
+          .not_to change { document.reload.status }
+      end
+    end
+  end
 end

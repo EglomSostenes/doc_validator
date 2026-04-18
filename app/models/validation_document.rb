@@ -12,6 +12,17 @@ class ValidationDocument < ApplicationRecord
   enum :status, { pending: 0, approved: 1, rejected: 2 }, prefix: true
   enum :document_type, { curriculum: 0, diploma: 1 }, prefix: true
 
+  def approve!
+    raise ValidationDocuments::InvalidTransitionError, "Document must be pending to be approved" unless status_pending?
+    update!(status: :approved)
+  end
+
+  def reject!(reason)
+    raise ValidationDocuments::InvalidTransitionError, "Document must be pending to be rejected" unless status_pending?
+    raise ValidationDocuments::MissingReasonError, "Reason is required" if reason.blank?
+    update!(status: :rejected)
+  end
+
   private
 
   def acceptable_file_type
