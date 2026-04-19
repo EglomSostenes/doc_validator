@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_04_15_073438) do
+ActiveRecord::Schema[8.1].define(version: 2026_04_18_235534) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -74,6 +74,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_04_15_073438) do
   create_table "outbox_events", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "event_type"
+    t.string "failure_reason"
+    t.datetime "infrastructure_retry_after"
+    t.integer "infrastructure_retry_count", default: 0, null: false
     t.jsonb "payload"
     t.datetime "published_at"
     t.datetime "retry_after"
@@ -237,13 +240,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_04_15_073438) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "candidates", "companies"
-  add_foreign_key "document_activities", "users"
-  add_foreign_key "document_activities", "validation_documents"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_failed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
-  add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
-  add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
-  add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
-  add_foreign_key "validation_documents", "candidates"
 end
