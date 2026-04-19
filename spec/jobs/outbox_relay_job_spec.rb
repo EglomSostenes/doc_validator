@@ -34,8 +34,8 @@ RSpec.describe OutboxRelayJob, type: :job do
       it "marca os eventos como published" do
         described_class.new.perform
 
-        expect(pending_event_1.reload).to be_published
-        expect(pending_event_2.reload).to be_published
+        expect(pending_event_1.reload).to be_status_published
+        expect(pending_event_2.reload).to be_status_published
       end
 
       it "preenche published_at" do
@@ -48,12 +48,12 @@ RSpec.describe OutboxRelayJob, type: :job do
       it "não altera o status dos demais eventos" do
         described_class.new.perform
 
-        expect(published_event.reload).to be_published
-        expect(failed_event.reload).to be_failed
+        expect(published_event.reload).to be_status_published
+        expect(failed_event.reload).to be_status_failed
       end
     end
 
-    context "quando a publicação falha" do
+    context "quando a publicação falha com erro de negócio" do
       before do
         allow(EventPublisher).to receive(:publish).and_raise(StandardError, "connection refused")
         allow(Rails.logger).to receive(:warn)
@@ -64,8 +64,8 @@ RSpec.describe OutboxRelayJob, type: :job do
         it "mantém o evento como pending" do
           described_class.new.perform
 
-          expect(pending_event_1.reload).to be_pending
-          expect(pending_event_2.reload).to be_pending
+          expect(pending_event_1.reload).to be_status_pending
+          expect(pending_event_2.reload).to be_status_pending
         end
 
         it "incrementa o retry_count" do
@@ -73,6 +73,13 @@ RSpec.describe OutboxRelayJob, type: :job do
 
           expect(pending_event_1.reload.retry_count).to eq(1)
           expect(pending_event_2.reload.retry_count).to eq(1)
+        end
+
+        it "não altera o infrastructure_retry_count" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.infrastructure_retry_count).to eq(0)
+          expect(pending_event_2.reload.infrastructure_retry_count).to eq(0)
         end
 
         it "agenda o retry_after" do
@@ -89,14 +96,21 @@ RSpec.describe OutboxRelayJob, type: :job do
           expect(pending_event_2.reload.published_at).to be_nil
         end
 
+        it "marca failure_reason como business" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_failure_reason_business
+          expect(pending_event_2.reload).to be_failure_reason_business
+        end
+
         it "loga como warn" do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:warn).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por negócio/
           )
           expect(Rails.logger).to have_received(:warn).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_2.id} falhou/
+            /\[OutboxRelayJob\] Evento #{pending_event_2.id} falhou por negócio/
           )
         end
 
@@ -125,8 +139,8 @@ RSpec.describe OutboxRelayJob, type: :job do
         it "marca os eventos como failed" do
           described_class.new.perform
 
-          expect(pending_event_1.reload).to be_failed
-          expect(pending_event_2.reload).to be_failed
+          expect(pending_event_1.reload).to be_status_failed
+          expect(pending_event_2.reload).to be_status_failed
         end
 
         it "registra o retry_count final" do
@@ -136,23 +150,28 @@ RSpec.describe OutboxRelayJob, type: :job do
           expect(pending_event_2.reload.retry_count).to eq(OutboxEvent::MAX_RETRIES)
         end
 
+        it "marca failure_reason como business" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_failure_reason_business
+          expect(pending_event_2.reload).to be_failure_reason_business
+        end
+
         it "loga como error" do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:error).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de negócio/
           )
           expect(Rails.logger).to have_received(:error).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_2.id} esgotou tentativas/
+            /\[OutboxRelayJob\] Evento #{pending_event_2.id} esgotou tentativas de negócio/
           )
         end
 
         it "inclui a mensagem de exceção no log" do
           described_class.new.perform
 
-          expect(Rails.logger).to have_received(:error).with(
-            /connection refused/
-          ).at_least(:once)
+          expect(Rails.logger).to have_received(:error).with(/connection refused/).at_least(:once)
         end
 
         it "não preenche published_at" do
@@ -160,6 +179,117 @@ RSpec.describe OutboxRelayJob, type: :job do
 
           expect(pending_event_1.reload.published_at).to be_nil
           expect(pending_event_2.reload.published_at).to be_nil
+        end
+      end
+    end
+
+    context "quando a publicação falha com erro de infraestrutura" do
+      before do
+        allow(EventPublisher).to receive(:publish).and_raise(EventPublisher::InfrastructureError, "rabbit fora")
+        allow(Rails.logger).to receive(:warn)
+        allow(Rails.logger).to receive(:error)
+      end
+
+      context "e ainda há tentativas disponíveis" do
+        it "mantém o evento como pending" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_status_pending
+          expect(pending_event_2.reload).to be_status_pending
+        end
+
+        it "incrementa o infrastructure_retry_count" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.infrastructure_retry_count).to eq(1)
+          expect(pending_event_2.reload.infrastructure_retry_count).to eq(1)
+        end
+
+        it "não altera o retry_count de negócio" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.retry_count).to eq(0)
+          expect(pending_event_2.reload.retry_count).to eq(0)
+        end
+
+        it "agenda o infrastructure_retry_after" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.infrastructure_retry_after).to be_present
+          expect(pending_event_2.reload.infrastructure_retry_after).to be_present
+        end
+
+        it "não preenche retry_after de negócio" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.retry_after).to be_nil
+          expect(pending_event_2.reload.retry_after).to be_nil
+        end
+
+        it "marca failure_reason como infrastructure" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_failure_reason_infrastructure
+          expect(pending_event_2.reload).to be_failure_reason_infrastructure
+        end
+
+        it "loga como warn" do
+          described_class.new.perform
+
+          expect(Rails.logger).to have_received(:warn).with(
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por infra/
+          )
+        end
+
+        it "inclui o número da tentativa no log" do
+          described_class.new.perform
+
+          expect(Rails.logger).to have_received(:warn).with(
+            /tentativa 1\/#{OutboxEvent::MAX_INFRASTRUCTURE_RETRIES}/
+          ).at_least(:once)
+        end
+      end
+
+      context "e esgotou as tentativas de infraestrutura" do
+        before do
+          pending_event_1.update!(infrastructure_retry_count: OutboxEvent::MAX_INFRASTRUCTURE_RETRIES - 1)
+          pending_event_2.update!(infrastructure_retry_count: OutboxEvent::MAX_INFRASTRUCTURE_RETRIES - 1)
+        end
+
+        it "marca os eventos como failed" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_status_failed
+          expect(pending_event_2.reload).to be_status_failed
+        end
+
+        it "registra o infrastructure_retry_count final" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.infrastructure_retry_count).to eq(OutboxEvent::MAX_INFRASTRUCTURE_RETRIES)
+          expect(pending_event_2.reload.infrastructure_retry_count).to eq(OutboxEvent::MAX_INFRASTRUCTURE_RETRIES)
+        end
+
+        it "não altera o retry_count de negócio" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.retry_count).to eq(0)
+          expect(pending_event_2.reload.retry_count).to eq(0)
+        end
+
+        it "marca failure_reason como infrastructure" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_failure_reason_infrastructure
+          expect(pending_event_2.reload).to be_failure_reason_infrastructure
+        end
+
+        it "loga como error" do
+          described_class.new.perform
+
+          expect(Rails.logger).to have_received(:error).with(
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de infra/
+          )
         end
       end
     end
@@ -174,13 +304,13 @@ RSpec.describe OutboxRelayJob, type: :job do
       it "publica o evento sem falha" do
         described_class.new.perform
 
-        expect(pending_event_2.reload).to be_published
+        expect(pending_event_2.reload).to be_status_published
       end
 
       it "mantém o evento com falha como pending" do
         described_class.new.perform
 
-        expect(pending_event_1.reload).to be_pending
+        expect(pending_event_1.reload).to be_status_pending
       end
 
       it "não interrompe o processamento do lote" do

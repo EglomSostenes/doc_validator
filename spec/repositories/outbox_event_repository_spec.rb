@@ -29,7 +29,7 @@ RSpec.describe OutboxEventRepository do
       end
 
       it "define o status como pending" do
-        expect(record).to be_pending
+        expect(record).to be_status_pending
       end
 
       it "não define published_at" do
@@ -52,6 +52,18 @@ RSpec.describe OutboxEventRepository do
       it "inclui timestamp no payload" do
         expect(record.payload["timestamp"]).to be_present
       end
+
+      it "inicia retry_count em 0" do
+        expect(record.retry_count).to eq(0)
+      end
+
+      it "inicia infrastructure_retry_count em 0" do
+        expect(record.infrastructure_retry_count).to eq(0)
+      end
+
+      it "não define failure_reason" do
+        expect(record.failure_reason).to be_nil
+      end
     end
 
     context "quando o evento é approved" do
@@ -65,6 +77,10 @@ RSpec.describe OutboxEventRepository do
       it "inclui o reason no payload" do
         expect(record.payload["data"]["reason"]).to eq("Documento válido")
       end
+
+      it "define o status como pending" do
+        expect(record).to be_status_pending
+      end
     end
 
     context "quando o evento é rejected" do
@@ -77,6 +93,10 @@ RSpec.describe OutboxEventRepository do
 
       it "inclui o reason no payload" do
         expect(record.payload["data"]["reason"]).to eq("Documento ilegível")
+      end
+
+      it "define o status como pending" do
+        expect(record).to be_status_pending
       end
     end
 

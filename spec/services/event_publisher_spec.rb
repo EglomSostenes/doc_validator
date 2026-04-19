@@ -43,28 +43,64 @@ RSpec.describe EventPublisher do
       expect(exchange).to have_received(:publish).with(anything, hash_including(persistent: true))
     end
 
+    it "publica com content_type application/json" do
+      described_class.publish(outbox_event)
+      expect(exchange).to have_received(:publish).with(anything, hash_including(content_type: "application/json"))
+    end
+
     context "quando o RabbitMQ não confirma a entrega" do
       before do
         allow(channel).to receive(:wait_for_confirms).and_return(false)
         allow(RabbitMQ).to receive(:reset!)
-        allow(Rails.logger).to receive(:error)
       end
 
-      it "loga o erro e o propaga" do
-        expect { described_class.publish(outbox_event) }.to raise_error(RuntimeError, /não confirmou/)
-        expect(Rails.logger).to have_received(:error).with(/\[EventPublisher\] Falha ao publicar/)
+      it "levanta InfrastructureError" do
+        expect { described_class.publish(outbox_event) }
+          .to raise_error(EventPublisher::InfrastructureError, /não confirmou/)
+      end
+
+      it "chama reset!" do
+        described_class.publish(outbox_event) rescue nil
+        expect(RabbitMQ).to have_received(:reset!)
       end
     end
 
-    context "quando o RabbitMQ falha" do
+    context "quando ocorre erro de conexão do Bunny" do
       before do
-        allow(exchange).to receive(:publish).and_raise(StandardError, "connection refused")
+        allow(exchange).to receive(:publish).and_raise(Bunny::ConnectionClosedError.new(nil))
+        allow(RabbitMQ).to receive(:reset!)
+      end
+
+      it "levanta InfrastructureError" do
+        expect { described_class.publish(outbox_event) }
+          .to raise_error(EventPublisher::InfrastructureError)
+      end
+
+      it "chama reset!" do
+        described_class.publish(outbox_event) rescue nil
+        expect(RabbitMQ).to have_received(:reset!)
+      end
+    end
+
+    context "quando ocorre erro genérico" do
+      before do
+        allow(exchange).to receive(:publish).and_raise(StandardError, "erro inesperado")
         allow(RabbitMQ).to receive(:reset!)
         allow(Rails.logger).to receive(:error)
       end
 
-      it "loga o erro e o propaga" do
-        expect { described_class.publish(outbox_event) }.to raise_error(StandardError, "connection refused")
+      it "propaga o erro original" do
+        expect { described_class.publish(outbox_event) }
+          .to raise_error(StandardError, "erro inesperado")
+      end
+
+      it "chama reset!" do
+        described_class.publish(outbox_event) rescue nil
+        expect(RabbitMQ).to have_received(:reset!)
+      end
+
+      it "loga o erro" do
+        described_class.publish(outbox_event) rescue nil
         expect(Rails.logger).to have_received(:error).with(/\[EventPublisher\] Falha ao publicar/)
       end
     end
