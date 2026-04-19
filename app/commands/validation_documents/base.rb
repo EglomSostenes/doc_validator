@@ -1,5 +1,3 @@
-require_relative "errors"
-
 module ValidationDocuments
   class Base
     def self.call(**args)
