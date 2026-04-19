@@ -4,6 +4,8 @@ class OutboxRelayJob < ApplicationJob
   BATCH_SIZE = 100
 
   def perform
+    RabbitMQHealth.check!
+
     OutboxEvent.publishable
                .limit(BATCH_SIZE)
                .lock("FOR UPDATE SKIP LOCKED")
@@ -15,6 +17,14 @@ class OutboxRelayJob < ApplicationJob
       end
     rescue => e
       handle_failure(event, e)
+    end
+  rescue RabbitMQHealth::InfrastructureNotReady => e
+  Rails.logger.error("[OutboxRelayJob] Infraestrutura indisponível, aplicando retry em eventos pendentes: #{e.message}")
+
+    OutboxEvent.publishable
+              .limit(BATCH_SIZE)
+              .each do |event|
+      handle_infrastructure_failure(event, e)
     end
   end
 

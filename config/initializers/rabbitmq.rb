@@ -36,34 +36,15 @@ module RabbitMQ
     @exchange ||= channel.topic(config[:exchange], durable: true)
   end
 
-  def self.setup_queues
-    current_exchange = exchange
+  Rails.application.config.to_prepare do
+    next if Rails.env.test?
 
-    # Fila principal — mensagens que falham no consumer vão para a retry
-    main_queue = channel.queue("doc_validator.main_queue", durable: true, arguments: {
-      "x-dead-letter-exchange"    => config[:exchange],
-      "x-dead-letter-routing-key" => "doc_validator.retry"
-    })
-    main_queue.bind(current_exchange, routing_key: "document.#")
-
-    # Fila de retry — aguarda TTL e devolve ao exchange principal
-    retry_queue = channel.queue("doc_validator.retry_queue", durable: true, arguments: {
-      "x-dead-letter-exchange"    => config[:exchange],
-      "x-dead-letter-routing-key" => "document.retry",
-      "x-message-ttl"             => 30_000
-    })
-    retry_queue.bind(current_exchange, routing_key: "doc_validator.retry")
-
-    # Dead letter queue — mensagens que esgotaram tentativas no consumer
-    dlq = channel.queue("doc_validator.dead_letter_queue", durable: true)
-    dlq.bind(current_exchange, routing_key: "document.dead_letter")
-
-    Rails.logger.info "[RabbitMQ] Infraestrutura de filas configurada com sucesso."
-  rescue => e
-    Rails.logger.error "[RabbitMQ] Erro ao configurar filas: #{e.message}"
-  end
-
-  Rails.application.config.after_initialize do
-    RabbitMQ.setup_queues unless Rails.env.test?
+    status = ::RabbitMQHealth.check
+    unless status.healthy
+      status.details.each do |queue, result|
+        Rails.logger.error("[RabbitMQ] #{queue}: #{result[:error]}") unless result[:ok]
+      end
+      Rails.logger.error("[RabbitMQ] Infraestrutura incompleta — execute: rails rabbitmq:provision")
+    end
   end
 end

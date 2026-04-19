@@ -1,0 +1,52 @@
+{
+  "exchanges": [
+    {
+      "name": "doc_validator.events",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "doc_validator.main_queue",
+      "durable": true,
+      "arguments": {
+        "x-dead-letter-exchange": "doc_validator.events",
+        "x-dead-letter-routing-key": "doc_validator.retry"
+      }
+    },
+    {
+      "name": "doc_validator.retry_queue",
+      "durable": true,
+      "arguments": {
+        "x-dead-letter-exchange": "doc_validator.events",
+        "x-dead-letter-routing-key": "document.retry",
+        "x-message-ttl": 30000
+      }
+    },
+    {
+      "name": "doc_validator.dead_letter_queue",
+      "durable": true,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "doc_validator.events",
+      "destination": "doc_validator.main_queue",
+      "routing_key": "document.#"
+    },
+    {
+      "source": "doc_validator.events",
+      "destination": "doc_validator.retry_queue",
+      "routing_key": "doc_validator.retry"
+    },
+    {
+      "source": "doc_validator.events",
+      "destination": "doc_validator.dead_letter_queue",
+      "routing_key": "document.dead_letter"
+    }
+  ]
+}

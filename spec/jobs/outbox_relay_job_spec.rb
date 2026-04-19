@@ -294,6 +294,93 @@ RSpec.describe OutboxRelayJob, type: :job do
       end
     end
 
+    context "quando o health check falha" do
+      before do
+        allow(RabbitMQHealth).to receive(:check!).and_raise(
+          RabbitMQHealth::InfrastructureNotReady, "fila não encontrada"
+        )
+        allow(Rails.logger).to receive(:error)
+        allow(EventPublisher).to receive(:publish) # necessário para o have_received funcionar
+      end
+
+      it "não chama o EventPublisher" do
+        described_class.new.perform
+
+        expect(EventPublisher).not_to have_received(:publish)
+      end
+
+      it "loga o erro de infraestrutura" do
+        described_class.new.perform
+
+        expect(Rails.logger).to have_received(:error).with(/Infraestrutura indisponível/)
+      end
+
+      it "aplica retry de infra em todos os eventos pendentes" do
+        described_class.new.perform
+
+        expect(pending_event_1.reload.infrastructure_retry_count).to eq(1)
+        expect(pending_event_2.reload.infrastructure_retry_count).to eq(1)
+      end
+
+      it "mantém os eventos como pending" do
+        described_class.new.perform
+
+        expect(pending_event_1.reload).to be_status_pending
+        expect(pending_event_2.reload).to be_status_pending
+      end
+
+      it "agenda infrastructure_retry_after" do
+        described_class.new.perform
+
+        expect(pending_event_1.reload.infrastructure_retry_after).to be_present
+        expect(pending_event_2.reload.infrastructure_retry_after).to be_present
+      end
+
+      it "marca failure_reason como infrastructure" do
+        described_class.new.perform
+
+        expect(pending_event_1.reload).to be_failure_reason_infrastructure
+        expect(pending_event_2.reload).to be_failure_reason_infrastructure
+      end
+
+      it "não altera eventos já publicados ou com falha" do
+        described_class.new.perform
+
+        expect(published_event.reload).to be_status_published
+        expect(failed_event.reload).to be_status_failed
+      end
+
+      context "e o evento esgotou as tentativas de infra" do
+        before do
+          pending_event_1.update!(infrastructure_retry_count: OutboxEvent::MAX_INFRASTRUCTURE_RETRIES - 1)
+        end
+
+        it "marca o evento como failed" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_status_failed
+        end
+
+        it "registra o infrastructure_retry_count final" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload.infrastructure_retry_count).to eq(OutboxEvent::MAX_INFRASTRUCTURE_RETRIES)
+        end
+
+        it "marca failure_reason como infrastructure" do
+          described_class.new.perform
+
+          expect(pending_event_1.reload).to be_failure_reason_infrastructure
+        end
+
+        it "continua processando os demais eventos do batch" do
+          described_class.new.perform
+
+          expect(pending_event_2.reload.infrastructure_retry_count).to eq(1)
+        end
+      end
+    end
+
     context "quando apenas um evento falha" do
       before do
         allow(EventPublisher).to receive(:publish).with(pending_event_1).and_raise(StandardError, "falha parcial")
