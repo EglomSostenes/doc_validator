@@ -6,11 +6,14 @@ default: &default
 development:
   <<: *default
   url: <%= ENV.fetch("DATABASE_URL", "postgresql://localhost/doc_validator_development") %>
+  database: doc_validator_development
 
 test:
   <<: *default
   url: <%= ENV.fetch("DATABASE_URL", "postgresql://localhost/doc_validator_test") %>
+  database: doc_validator_test
 
 production:
   <<: *default
   url: <%= ENV["DATABASE_URL"] %>
+  
