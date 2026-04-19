@@ -11,8 +11,9 @@
 7. [Jobs e Agendamentos](#jobs-e-agendamentos)
 8. [Autenticação e Autorização](#autenticação-e-autorização)
 9. [Testes](#testes)
-10. [Infraestrutura](#infraestrutura)
-11. [Considerações para Produção](#considerações-para-produção)
+10. [CI/CD](#cicd)
+11. [Infraestrutura](#infraestrutura)
+12. [Considerações para Produção](#considerações-para-produção)
 
 ---
 
@@ -255,8 +256,8 @@ PATCH /candidates/:id/validation_documents/:id/approve
 ValidationDocuments::Approve.call(document:, user:, reason:)
         ↓
 Transação:
-  ├── ensure_pending!                    → valida transição de status
-  ├── document.update!(status: :approved)
+  ├── document.lock!                     → lock pessimista para evitar race condition
+  ├── document.approve!                  → valida transição e atualiza status
   ├── log_activity(action: :approved)   → cria DocumentActivity
   └── OutboxEventRepository.record(...)  → cria OutboxEvent (pending)
         ↓
@@ -281,9 +282,8 @@ PATCH /candidates/:id/validation_documents/:id/reject
 ValidationDocuments::Reject.call(document:, user:, reason:)
         ↓
 Transação:
-  ├── ensure_pending!                    → valida transição de status
-  ├── ensure_reason!                     → motivo é obrigatório
-  ├── document.update!(status: :rejected)
+  ├── document.lock!                     → lock pessimista para evitar race condition
+  ├── document.reject!(reason)           → valida transição, exige motivo, atualiza status
   ├── log_activity(action: :rejected)   → cria DocumentActivity
   └── OutboxEventRepository.record(...)  → cria OutboxEvent (pending)
         ↓
@@ -294,13 +294,27 @@ Redirect para listagem com alert
 
 ### Regras de transição de status
 
+As transições de status vivem no modelo `ValidationDocument`, garantindo que qualquer caminho que chame `approve!` ou `reject!` obedeça as mesmas regras.
+
 ```
-pending → approved   ✅ permitido
-pending → rejected   ✅ permitido
+pending → approved   ✅ permitido via document.approve!
+pending → rejected   ✅ permitido via document.reject!(reason)
 approved → rejected  ❌ InvalidTransitionError
 rejected → approved  ❌ InvalidTransitionError
 approved → approved  ❌ InvalidTransitionError
 rejected → rejected  ❌ InvalidTransitionError
+```
+
+**`document.approve!`** — levanta `InvalidTransitionError` se o documento não estiver pendente.
+
+**`document.reject!(reason)`** — levanta `InvalidTransitionError` se não estiver pendente; levanta `MissingReasonError` se o motivo estiver em branco.
+
+Os erros estão definidos em arquivos individuais seguindo a convenção do Zeitwerk:
+
+```
+app/commands/validation_documents/
+├── invalid_transition_error.rb   → ValidationDocuments::InvalidTransitionError
+└── missing_reason_error.rb       → ValidationDocuments::MissingReasonError
 ```
 
 ---
@@ -328,6 +342,7 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 │         (a cada 30 segundos)        │
 │                                     │
 │  busca outbox_events publishable    │
+│  FOR UPDATE SKIP LOCKED (lote 100)  │
 │  publica no RabbitMQ                │
 │  aguarda publisher confirm          │
 │  marca como published               │
@@ -335,65 +350,146 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 └─────────────────────────────────────┘
 ```
 
+### Controle de Concorrência
+
+O `OutboxRelayJob` utiliza `SELECT FOR UPDATE SKIP LOCKED` para garantir que múltiplos workers não processem o mesmo evento simultaneamente. Cada evento é processado em sua própria transação individual, garantindo atomicidade entre o publish e o `update!`:
+
+```ruby
+OutboxEvent.publishable
+           .limit(BATCH_SIZE)        # 100 eventos por lote
+           .lock("FOR UPDATE SKIP LOCKED")
+           .each do |event|
+  ActiveRecord::Base.transaction do
+    event.lock!                      # re-adquire o lock na transação
+    EventPublisher.publish(event)
+    event.update!(status: :published, published_at: Time.current)
+  end
+end
+```
+
+Dois workers simultâneos processam lotes diferentes sem conflito:
+
+```
+Worker A                          Worker B
+   |                                 |
+   |-- SELECT ... SKIP LOCKED        |-- SELECT ... SKIP LOCKED
+   |   pega eventos [1, 2, 3]        |   pega eventos [4, 5, 6]
+   |                                 |
+   |   publica e atualiza 1, 2, 3    |   publica e atualiza 4, 5, 6
+   |                                 |
+   |-- COMMIT                        |-- COMMIT
+```
+
 ### Resiliência e Retry com Backoff Escalonado
 
-O sistema implementa uma política de retry automático com backoff escalonado para lidar com falhas transitórias no RabbitMQ (queda, reinicialização, instabilidade de rede).
+O sistema implementa políticas de retry automático separadas por **tipo de falha**, evitando que erros de infraestrutura (RabbitMQ fora) misturem seus contadores com erros de negócio (payload inválido, routing key incorreta).
 
 #### Campos de controle na tabela `outbox_events`
 
 | Campo | Tipo | Descrição |
 |-------|------|-----------|
-| `retry_count` | integer (default: 0) | Número de tentativas já realizadas |
-| `retry_after` | datetime (nullable) | Momento a partir do qual o evento pode ser retentado |
+| `status` | integer (enum) | `pending`, `published`, `failed` |
+| `retry_count` | integer (default: 0) | Tentativas por erro de negócio |
+| `retry_after` | datetime (nullable) | Próximo retry de negócio |
+| `infrastructure_retry_count` | integer (default: 0) | Tentativas por erro de infra |
+| `infrastructure_retry_after` | datetime (nullable) | Próximo retry de infra |
+| `failure_reason` | string (enum) | `business` ou `infrastructure` |
+| `published_at` | datetime (nullable) | Momento da publicação confirmada |
 
-#### Intervalos de retry
+#### Intervalos de retry por tipo
+
+**Erros de negócio** (payload inválido, routing key incorreta):
 
 ```ruby
 RETRY_INTERVALS = [1.minute, 3.minutes, 5.minutes, 30.minutes, 1.hour].freeze
 MAX_RETRIES = 5
 ```
 
-| Tentativa | Intervalo até próximo retry |
-|-----------|----------------------------|
-| 1ª falha  | 1 minuto                   |
-| 2ª falha  | 3 minutos                  |
-| 3ª falha  | 5 minutos                  |
-| 4ª falha  | 30 minutos                 |
-| 5ª falha  | — (marca como `failed`)    |
+| Tentativa | Intervalo |
+|-----------|-----------|
+| 1ª falha  | 1 minuto  |
+| 2ª falha  | 3 minutos |
+| 3ª falha  | 5 minutos |
+| 4ª falha  | 30 minutos |
+| 5ª falha  | `failed`  |
 
-#### Ciclo de vida de um evento com falhas
+**Erros de infraestrutura** (RabbitMQ fora, timeout de conexão):
 
-```
-pending → falha → retry_count=1, retry_after=agora+1min,  status=pending
-pending → falha → retry_count=2, retry_after=agora+3min,  status=pending
-pending → falha → retry_count=3, retry_after=agora+5min,  status=pending
-pending → falha → retry_count=4, retry_after=agora+30min, status=pending
-pending → falha → retry_count=5,                          status=failed  ← definitivo
+```ruby
+INFRASTRUCTURE_RETRY_INTERVALS = [1.minute, 5.minutes, 15.minutes, 1.hour, 6.hours].freeze
+MAX_INFRASTRUCTURE_RETRIES = 5
 ```
 
-O scope `publishable` respeita o `retry_after`:
+| Tentativa | Intervalo  |
+|-----------|------------|
+| 1ª falha  | 1 minuto   |
+| 2ª falha  | 5 minutos  |
+| 3ª falha  | 15 minutos |
+| 4ª falha  | 1 hora     |
+| 5ª falha  | `failed`   |
+
+Os contadores são completamente independentes — erros de infraestrutura não afetam o `retry_count` de negócio e vice-versa.
+
+#### Ciclo de vida de um evento com falha de infraestrutura
+
+```
+pending → infra fail → infrastructure_retry_count=1, infrastructure_retry_after=+1min,  status=pending
+pending → infra fail → infrastructure_retry_count=2, infrastructure_retry_after=+5min,  status=pending
+...
+pending → infra fail → infrastructure_retry_count=5,                                    status=failed
+```
+
+#### Classificação de erros no EventPublisher
+
+```ruby
+INFRASTRUCTURE_ERRORS = [
+  Bunny::ConnectionClosedError,
+  Bunny::TCPConnectionFailed,
+  Bunny::NetworkFailure,
+  Bunny::ChannelAlreadyClosed
+].freeze
+
+InfrastructureError = Class.new(StandardError)
+```
+
+Erros listados em `INFRASTRUCTURE_ERRORS` e falha no `wait_for_confirms` são promovidos para `InfrastructureError`. Qualquer outro erro é tratado como erro de negócio. Em ambos os casos, `RabbitMQ.reset!` é chamado para limpar o estado cacheado antes de propagar a exceção.
+
+#### Scope publishable
 
 ```ruby
 scope :publishable, -> {
   where(status: :pending)
     .where("retry_after IS NULL OR retry_after <= ?", Time.current)
+    .where("infrastructure_retry_after IS NULL OR infrastructure_retry_after <= ?", Time.current)
     .order(created_at: :asc)
 }
 ```
 
-O status `failed` tem significado permanente: o evento esgotou todas as tentativas e não será retentado automaticamente.
-
 ### Publisher Confirms
 
-O `EventPublisher` utiliza **publisher confirms** do RabbitMQ para garantir que a mensagem foi realmente recebida pelo broker antes de marcar o evento como `published`. Caso o broker não confirme a entrega, um erro é lançado e o retry é acionado normalmente.
+O `EventPublisher` utiliza **publisher confirms** do RabbitMQ para garantir que a mensagem foi realmente recebida pelo broker antes de marcar o evento como `published`. Caso o broker não confirme a entrega, `InfrastructureError` é levantado e o retry de infraestrutura é acionado.
 
 ```ruby
-raise "RabbitMQ não confirmou a entrega da mensagem" unless RabbitMQ.channel.wait_for_confirms
+raise InfrastructureError, "RabbitMQ não confirmou a entrega da mensagem" unless RabbitMQ.channel.wait_for_confirms
 ```
 
 ### Reconexão Automática
 
-O módulo `RabbitMQ` detecta conexões mortas antes de cada operação e as reconecta automaticamente. Em caso de erro, `RabbitMQ.reset!` descarta todo o estado cacheado (conexão, canal, exchange), garantindo que a próxima tentativa parta de uma conexão limpa.
+O módulo `RabbitMQ` verifica a saúde da conexão **em cascata** antes de cada operação — se a conexão não está aberta, canal e exchange também são considerados inválidos e recriados do zero:
+
+```ruby
+def self.channel
+  @channel = nil unless @connection&.open? && @channel&.open?
+  @channel ||= connection.create_channel.tap(&:confirm_select)
+end
+
+def self.exchange
+  @exchange = nil unless @connection&.open? && @channel&.open?
+  @exchange ||= channel.topic(config[:exchange], durable: true)
+end
+```
+
+Em caso de erro, `RabbitMQ.reset!` descarta todo o estado cacheado:
 
 ```ruby
 def self.reset!
@@ -405,14 +501,16 @@ def self.reset!
 end
 ```
 
-### Exchange e routing keys
+### Infraestrutura de filas
+
+| Fila | Tipo | Argumentos | Descrição |
+|------|------|------------|-----------|
+| `doc_validator.main_queue` | durable | `x-dead-letter-exchange`, `x-dead-letter-routing-key` | Fila principal, recebe todos os eventos `document.#` |
+| `doc_validator.retry_queue` | durable | `x-message-ttl: 30s`, `x-dead-letter-*` | Aguarda TTL e devolve ao exchange principal |
+| `doc_validator.dead_letter_queue` | durable | — | Mensagens que esgotaram tentativas no consumer |
 
 - **Exchange:** `doc_validator.events` (topic, durable)
-- **Fila principal:** `doc_validator.main_queue` (durable, binding `document.#`)
-- **Routing keys:**
-  - `document.created`
-  - `document.approved`
-  - `document.rejected`
+- **Routing keys:** `document.created`, `document.approved`, `document.rejected`
 
 ### Estrutura do payload
 
@@ -461,7 +559,7 @@ Publica eventos pendentes no RabbitMQ. Disparado de duas formas:
 1. **Imediatamente** após cada operação via `OutboxRelayJob.perform_later`
 2. **Periodicamente** via Solid Queue recurring (a cada 30 segundos) como fallback
 
-O job trata erros por evento de forma isolada — uma falha em um evento não interrompe o processamento dos demais.
+O job processa eventos em lotes de 100 com `SKIP LOCKED`, trata erros por evento de forma isolada e classifica falhas em `infrastructure` ou `business` para aplicar a política de retry correta.
 
 ### Agendamentos (recurring.yml)
 
@@ -485,12 +583,12 @@ Configuração especial para Turbo: o `TurboFailureApp` no `config/initializers/
 
 O endpoint de login possui proteção contra ataques de força bruta com dois limites independentes:
 
-| Tipo | Limite | Janela | Comportamento ao exceder |
-|------|--------|--------|--------------------------|
-| Por IP | 5 tentativas | — | Redireciona com alerta "Muitas tentativas de login por este IP" |
-| Por e-mail | 10 tentativas | — | Redireciona com alerta "Muitas tentativas para este e-mail" |
+| Tipo | Limite | Comportamento ao exceder |
+|------|--------|--------------------------|
+| Por IP | 5 tentativas | Redireciona com alerta "Muitas tentativas de login por este IP" |
+| Por e-mail | 10 tentativas | Redireciona com alerta "Muitas tentativas para este e-mail" |
 
-A verificação por e-mail é **case insensitive**. IPs e e-mails diferentes têm contadores independentes.
+A verificação por e-mail é **case insensitive**.
 
 ### Papéis de usuário
 
@@ -581,18 +679,96 @@ end
 # Todos os testes
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
 
-# Com lint (Rubocop + Brakeman + Bundler Audit)
-docker compose exec web env LINT=true bundle exec rspec
-
 # Teste específico
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
 ```
 
 ### Cobertura atual
 
-- ~185 exemplos, 0 falhas
+- ~260 exemplos, 0 falhas
 - Commands, controllers, jobs, models, repositories, requests e services cobertos
 - System specs (Capybara) pendentes
+
+---
+
+## CI/CD
+
+### Pipeline atual (GitHub Actions)
+
+O repositório possui um pipeline de CI configurado em `.github/workflows/ci.yml` com dois jobs independentes que rodam a cada push na `main` e em pull requests.
+
+```
+push / pull_request
+        ↓
+   ┌────┴────┐
+   │         │
+ lint       test
+   │         │
+RuboCop    RSpec
+           (260 exemplos)
+```
+
+#### Job: lint
+
+Roda o RuboCop para garantir consistência de estilo:
+
+```yaml
+lint:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: 3.4.2
+        bundler-cache: true
+    - name: RuboCop
+      run: bin/rubocop -f github
+```
+
+#### Job: test
+
+Sobe o PostgreSQL como serviço, prepara o banco e roda o RSpec. O RabbitMQ **não é necessário** pois é completamente mockado nos specs:
+
+```yaml
+test:
+  runs-on: ubuntu-latest
+  services:
+    postgres:
+      image: postgres:16-alpine
+      env:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: postgres
+      ports:
+        - 5432:5432
+  steps:
+    - name: RSpec
+      env:
+        RAILS_ENV: test
+        DATABASE_URL: postgres://postgres:postgres@localhost:5432
+        RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
+      run: |
+        bin/rails db:test:prepare
+        bundle exec rspec
+```
+
+#### Secrets necessários
+
+| Secret | Descrição |
+|--------|-----------|
+| `RAILS_MASTER_KEY` | Conteúdo do `config/master.key` |
+
+Configure em: repositório → Settings → Secrets and variables → Actions.
+
+### Expansão futura (CD)
+
+Quando houver ambiente de homologação (ex: EC2), o pipeline pode ser expandido com um job de deploy que roda após o `test` passar, somente na branch `homolog`:
+
+```
+branch homolog → lint + test → deploy via SSH → EC2
+branch main    → lint + test → deploy (produção, quando necessário)
+```
+
+Para ambientes com escala (múltiplas instâncias, load balancer), o fluxo muda para build de imagem Docker + push para registry (ECR) + atualização do serviço no ECS, com rolling deploy automático gerenciado pelo orquestrador.
 
 ---
 
@@ -610,7 +786,7 @@ docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_rel
 
 ### Nginx e HTTPS
 
-O Nginx atua como proxy reverso na frente do Puma, terminando TLS e redirecionando automaticamente todo tráfego HTTP para HTTPS. O Rails roda internamente na porta 3000 sem expor essa porta diretamente ao host.
+O Nginx atua como proxy reverso na frente do Puma, terminando TLS e redirecionando automaticamente todo tráfego HTTP para HTTPS.
 
 ```
 Cliente
@@ -635,49 +811,20 @@ docker/
 
 Cada desenvolvedor deve gerar seus próprios certificados. Os arquivos **não devem ser versionados** — adicione `docker/certs/*` ao `.gitignore`.
 
-**1. Instale as dependências**
-
 ```bash
-sudo apt update
-sudo apt install -y libnss3-tools curl
-```
+# Instalar dependências
+sudo apt update && sudo apt install -y libnss3-tools curl
 
-**2. Instale o mkcert**
-
-```bash
+# Instalar mkcert
 curl -L https://github.com/FiloSottile/mkcert/releases/latest/download/mkcert-v1.4.4-linux-amd64 -o mkcert
-chmod +x mkcert
-sudo mv mkcert /usr/local/bin/
-mkcert --version
-```
+chmod +x mkcert && sudo mv mkcert /usr/local/bin/
 
-**3. Instale a autoridade certificadora local (CA)**
-
-```bash
+# Instalar CA local (uma vez por máquina)
 mkcert -install
-```
 
-Esse passo faz o navegador confiar nos certificados gerados localmente. Deve ser executado uma única vez por máquina.
-
-**4. Gere os certificados**
-
-```bash
-mkdir -p docker/certs
-cd docker/certs
-
+# Gerar certificados
+mkdir -p docker/certs && cd docker/certs
 mkcert localhost 127.0.0.1
-```
-
-> O mkcert pode gerar nomes com `+1`. Se isso acontecer, renomeie para manter consistência:
->
-> ```bash
-> mv localhost+1.pem localhost.pem
-> mv localhost+1-key.pem localhost-key.pem
-> ```
-
-**5. Ajuste as permissões**
-
-```bash
 chmod 644 docker/certs/*
 ```
 
@@ -697,7 +844,7 @@ Na inicialização de cada container o entrypoint:
 1. Remove o `server.pid` de execuções anteriores
 2. Cria o banco se não existir (`db:create`)
 3. Roda migrations pendentes (`db:migrate`)
-4. Cria as tabelas do Solid Queue se não existirem (carrega `db/queue_schema.rb`)
+4. Cria as tabelas do Solid Queue se não existirem
 
 ### Comandos úteis
 
@@ -705,12 +852,15 @@ Na inicialização de cada container o entrypoint:
 # Subir todos os serviços
 docker compose up -d
 
-# Derrubar e subir apenas o RabbitMQ (útil para testar retry)
+# Derrubar tudo e recriar volumes (ambiente limpo)
+docker compose down -v && docker compose build && docker compose up
+
+# Derrubar e subir apenas o RabbitMQ (útil para testar retry de infra)
 docker compose stop rabbitmq
 docker compose start rabbitmq
 
-# Ver logs do Nginx
-docker compose logs nginx --tail=50 -f
+# Ver logs da aplicação
+docker compose logs web --tail=50 -f
 
 # Rodar migrations
 docker compose exec web rails db:migrate
@@ -718,13 +868,10 @@ docker compose exec web rails db:migrate
 # Acessar o console Rails
 docker compose exec web rails console
 
-# Ver logs da aplicação
-docker compose logs web --tail=50 -f
-
 # Verificar estado dos OutboxEvents
-# No console Rails:
-# OutboxEvent.group(:status).count
-# OutboxEvent.where(status: :failed).pluck(:id, :event_type, :retry_count)
+OutboxEvent.group(:status).count
+OutboxEvent.group(:failure_reason).count
+OutboxEvent.where(status: :failed).pluck(:id, :event_type, :retry_count, :infrastructure_retry_count, :failure_reason)
 ```
 
 ---
@@ -751,30 +898,39 @@ SMTP_PASSWORD=senha_smtp
 
 ### Armazenamento de arquivos
 
-Em produção o Active Storage deve ser configurado para usar um storage externo (S3, GCS) em vez do disco local. Atualiza o `config/storage.yml` e o `config/environments/production.rb`:
+Em produção o Active Storage deve ser configurado para usar um storage externo (S3, GCS) em vez do disco local:
 
 ```ruby
+# config/environments/production.rb
 config.active_storage.service = :amazon
 ```
 
 ### Segurança
 
 - Rate limiting no login já implementado (por IP e por e-mail)
-- Autorização por papel (`role`) já implementada para aprovação/rejeição via `require_admin!`
-- HTTPS já configurado via Nginx — em produção, substituir os certificados mkcert por certificados válidos (Let's Encrypt ou emitidos por CA comercial)
+- Autorização por papel (`role`) já implementada via `require_admin!`
+- HTTPS já configurado via Nginx — em produção, substituir certificados mkcert por certificados válidos (Let's Encrypt ou CA comercial)
 - Revisar headers de segurança (CSP, HSTS)
 
 ### Performance
 
-- Índices já presentes em `validation_documents` nas colunas `status` e `document_type`
-- Monitorar o tamanho da tabela `outbox_events` e ajustar o intervalo de limpeza conforme volumetria
-- Eventos com `status: failed` devem ser monitorados — considerar alertas quando o volume crescer
-- Considerar cache de consultas frequentes com Solid Cache
+- Índices presentes em `validation_documents` nas colunas `status` e `document_type`
+- Monitorar tamanho da tabela `outbox_events` — o cleanup diário remove eventos publicados há mais de 7 dias
+- Eventos com `status: failed` e `failure_reason: infrastructure` indicam problemas persistentes de conexão com o RabbitMQ — configurar alertas quando o volume crescer
 
 ### Monitoramento de eventos falhos
 
-Em produção é recomendável configurar um alerta quando `OutboxEvent.failed.count` crescer acima de um threshold, indicando problemas persistentes na conexão com o RabbitMQ ou no payload dos eventos.
+```ruby
+# Falhas por tipo
+OutboxEvent.failed.group(:failure_reason).count
+# => {"infrastructure" => 3, "business" => 1}
+
+# Eventos de infra que esgotaram tentativas
+OutboxEvent.failed.where(failure_reason: :infrastructure).count
+```
+
+Em produção é recomendável configurar um alerta quando `OutboxEvent.failed.count` crescer acima de um threshold, diferenciando falhas de infraestrutura (problema operacional — RabbitMQ) de falhas de negócio (problema de código — payload ou routing key).
 
 ### Proxy reverso
 
-O Nginx já está configurado no ambiente local. Em produção, o mesmo setup pode ser aproveitado substituindo os certificados mkcert por certificados válidos e ajustando o `nginx.conf` com o domínio real. Alternativas incluem Caddy (com renovação automática via Let's Encrypt nativa) e terminação TLS no load balancer do provedor de nuvem.
+O Nginx já está configurado no ambiente local. Em produção, substituir os certificados mkcert por certificados válidos e ajustar o `nginx.conf` com o domínio real. Alternativas incluem Caddy (renovação automática via Let's Encrypt nativa) e terminação TLS no load balancer do provedor de nuvem.
