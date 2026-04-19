@@ -10,10 +10,11 @@
 6. [Arquitetura de Eventos](#arquitetura-de-eventos)
 7. [Jobs e Agendamentos](#jobs-e-agendamentos)
 8. [Autenticação e Autorização](#autenticação-e-autorização)
-9. [Testes](#testes)
-10. [CI/CD](#cicd)
-11. [Infraestrutura](#infraestrutura)
-12. [Considerações para Produção](#considerações-para-produção)
+9. [Armazenamento de Arquivos](#armazenamento-de-arquivos)
+10. [Testes](#testes)
+11. [CI/CD](#cicd)
+12. [Infraestrutura](#infraestrutura)
+13. [Considerações para Produção](#considerações-para-produção)
 
 ---
 
@@ -34,7 +35,7 @@ app/
 ├── jobs/              # Processamento assíncrono
 ├── models/            # Entidades e regras de dados
 ├── repositories/      # Abstração de acesso a dados
-├── services/          # Lógica de infraestrutura (publicação de eventos)
+├── services/          # Lógica de infraestrutura (publicação de eventos, health check)
 └── views/             # Interface do usuário
 ```
 
@@ -57,7 +58,7 @@ Company
 └── has_many :candidates
         └── has_many :validation_documents
                     ├── has_many :document_activities
-                    ├── has_one_attached :file (Active Storage)
+                    ├── has_one_attached :file (Active Storage → MinIO)
                     └── has_many :outbox_events (via criação)
 ```
 
@@ -77,6 +78,7 @@ Company
 | Solid Cache | — | Cache em banco de dados |
 | Solid Cable | — | Action Cable em banco de dados |
 | Nginx | — | Proxy reverso com HTTPS |
+| MinIO | — | Object storage S3-compatível (desenvolvimento) |
 | Devise | — | Autenticação de usuários |
 | Bunny | — | Client Ruby para RabbitMQ |
 | Kaminari | — | Paginação |
@@ -341,6 +343,7 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 │         OutboxRelayJob              │
 │         (a cada 30 segundos)        │
 │                                     │
+│  RabbitMQHealth.check!              │
 │  busca outbox_events publishable    │
 │  FOR UPDATE SKIP LOCKED (lote 100)  │
 │  publica no RabbitMQ                │
@@ -367,18 +370,77 @@ OutboxEvent.publishable
 end
 ```
 
-Dois workers simultâneos processam lotes diferentes sem conflito:
+### Infraestrutura de Filas
 
+A infraestrutura de exchanges, filas e bindings **não é criada pela aplicação** em tempo de boot. Ela é provisionada explicitamente via rake task, a partir de um arquivo de definições versionado.
+
+#### Arquivo de definições
+
+`config/rabbitmq_definitions.json` descreve declarativamente toda a topologia do broker. Qualquer mudança na infraestrutura de mensageria passa por esse arquivo e por revisão de código.
+
+#### Rake tasks
+
+```bash
+# Provisiona exchanges, filas e bindings e valida ao final
+bin/rails rabbitmq:provision
+
+# Verifica se a infraestrutura mínima está disponível
+bin/rails rabbitmq:health
 ```
-Worker A                          Worker B
-   |                                 |
-   |-- SELECT ... SKIP LOCKED        |-- SELECT ... SKIP LOCKED
-   |   pega eventos [1, 2, 3]        |   pega eventos [4, 5, 6]
-   |                                 |
-   |   publica e atualiza 1, 2, 3    |   publica e atualiza 4, 5, 6
-   |                                 |
-   |-- COMMIT                        |-- COMMIT
+
+O provisionamento é idempotente — pode ser executado múltiplas vezes sem efeitos colaterais, desde que os parâmetros das filas não mudem. Em caso de mudança de argumentos (ex: alterar o TTL da retry queue), é necessário deletar a fila antes de reprovisionar, pois o RabbitMQ rejeita redeclarações com parâmetros conflitantes.
+
+#### Fluxo de deploy recomendado
+
+```bash
+bin/rails rabbitmq:provision   # antes de subir a app
+bin/rails server
 ```
+
+#### Tabela de filas
+
+| Fila | Tipo | Argumentos | Descrição |
+|------|------|------------|-----------|
+| `doc_validator.main_queue` | durable | `x-dead-letter-exchange`, `x-dead-letter-routing-key` | Fila principal, recebe todos os eventos `document.#` |
+| `doc_validator.retry_queue` | durable | `x-message-ttl: 30s`, `x-dead-letter-*` | Aguarda TTL e devolve ao exchange principal |
+| `doc_validator.dead_letter_queue` | durable | — | Mensagens que esgotaram tentativas no consumer |
+
+- **Exchange:** `doc_validator.events` (topic, durable)
+- **Routing keys:** `document.created`, `document.approved`, `document.rejected`
+
+### Health Check de Infraestrutura
+
+O módulo `RabbitMQHealth` (`app/services/rabbitmq_health.rb`) verifica se as filas críticas existem no broker usando **passive declare** — consulta sem tentar recriar.
+
+```ruby
+RabbitMQHealth::REQUIRED_QUEUES = %w[doc_validator.main_queue]
+```
+
+É utilizado em dois pontos:
+
+**Boot da aplicação** — verifica e loga warnings sem abortar:
+
+```ruby
+# config/initializers/rabbitmq.rb
+Rails.application.config.to_prepare do
+  next if Rails.env.test?
+  status = ::RabbitMQHealth.check
+  # loga erros se infraestrutura incompleta, não derruba o boot
+end
+```
+
+**`OutboxRelayJob#perform`** — verifica antes de processar o batch e aborta com tratamento adequado se falhar:
+
+```ruby
+def perform
+  RabbitMQHealth.check!  # levanta InfrastructureNotReady se falhar
+  # ...
+rescue RabbitMQHealth::InfrastructureNotReady => e
+  # aplica handle_infrastructure_failure em todos os eventos pendentes do batch
+end
+```
+
+Se o health check falhar por problema de conexão (não apenas fila ausente), o `RabbitMQ.reset!` é chamado automaticamente dentro do `RabbitMQHealth` antes de propagar o erro.
 
 ### Resiliência e Retry com Backoff Escalonado
 
@@ -405,54 +467,14 @@ RETRY_INTERVALS = [1.minute, 3.minutes, 5.minutes, 30.minutes, 1.hour].freeze
 MAX_RETRIES = 5
 ```
 
-| Tentativa | Intervalo |
-|-----------|-----------|
-| 1ª falha  | 1 minuto  |
-| 2ª falha  | 3 minutos |
-| 3ª falha  | 5 minutos |
-| 4ª falha  | 30 minutos |
-| 5ª falha  | `failed`  |
-
-**Erros de infraestrutura** (RabbitMQ fora, timeout de conexão):
+**Erros de infraestrutura** (RabbitMQ fora, timeout de conexão, fila ausente):
 
 ```ruby
 INFRASTRUCTURE_RETRY_INTERVALS = [1.minute, 5.minutes, 15.minutes, 1.hour, 6.hours].freeze
 MAX_INFRASTRUCTURE_RETRIES = 5
 ```
 
-| Tentativa | Intervalo  |
-|-----------|------------|
-| 1ª falha  | 1 minuto   |
-| 2ª falha  | 5 minutos  |
-| 3ª falha  | 15 minutos |
-| 4ª falha  | 1 hora     |
-| 5ª falha  | `failed`   |
-
 Os contadores são completamente independentes — erros de infraestrutura não afetam o `retry_count` de negócio e vice-versa.
-
-#### Ciclo de vida de um evento com falha de infraestrutura
-
-```
-pending → infra fail → infrastructure_retry_count=1, infrastructure_retry_after=+1min,  status=pending
-pending → infra fail → infrastructure_retry_count=2, infrastructure_retry_after=+5min,  status=pending
-...
-pending → infra fail → infrastructure_retry_count=5,                                    status=failed
-```
-
-#### Classificação de erros no EventPublisher
-
-```ruby
-INFRASTRUCTURE_ERRORS = [
-  Bunny::ConnectionClosedError,
-  Bunny::TCPConnectionFailed,
-  Bunny::NetworkFailure,
-  Bunny::ChannelAlreadyClosed
-].freeze
-
-InfrastructureError = Class.new(StandardError)
-```
-
-Erros listados em `INFRASTRUCTURE_ERRORS` e falha no `wait_for_confirms` são promovidos para `InfrastructureError`. Qualquer outro erro é tratado como erro de negócio. Em ambos os casos, `RabbitMQ.reset!` é chamado para limpar o estado cacheado antes de propagar a exceção.
 
 #### Scope publishable
 
@@ -469,48 +491,9 @@ scope :publishable, -> {
 
 O `EventPublisher` utiliza **publisher confirms** do RabbitMQ para garantir que a mensagem foi realmente recebida pelo broker antes de marcar o evento como `published`. Caso o broker não confirme a entrega, `InfrastructureError` é levantado e o retry de infraestrutura é acionado.
 
-```ruby
-raise InfrastructureError, "RabbitMQ não confirmou a entrega da mensagem" unless RabbitMQ.channel.wait_for_confirms
-```
-
 ### Reconexão Automática
 
-O módulo `RabbitMQ` verifica a saúde da conexão **em cascata** antes de cada operação — se a conexão não está aberta, canal e exchange também são considerados inválidos e recriados do zero:
-
-```ruby
-def self.channel
-  @channel = nil unless @connection&.open? && @channel&.open?
-  @channel ||= connection.create_channel.tap(&:confirm_select)
-end
-
-def self.exchange
-  @exchange = nil unless @connection&.open? && @channel&.open?
-  @exchange ||= channel.topic(config[:exchange], durable: true)
-end
-```
-
-Em caso de erro, `RabbitMQ.reset!` descarta todo o estado cacheado:
-
-```ruby
-def self.reset!
-  @exchange = nil
-  @channel&.close rescue nil
-  @channel = nil
-  @connection&.close rescue nil
-  @connection = nil
-end
-```
-
-### Infraestrutura de filas
-
-| Fila | Tipo | Argumentos | Descrição |
-|------|------|------------|-----------|
-| `doc_validator.main_queue` | durable | `x-dead-letter-exchange`, `x-dead-letter-routing-key` | Fila principal, recebe todos os eventos `document.#` |
-| `doc_validator.retry_queue` | durable | `x-message-ttl: 30s`, `x-dead-letter-*` | Aguarda TTL e devolve ao exchange principal |
-| `doc_validator.dead_letter_queue` | durable | — | Mensagens que esgotaram tentativas no consumer |
-
-- **Exchange:** `doc_validator.events` (topic, durable)
-- **Routing keys:** `document.created`, `document.approved`, `document.rejected`
+O módulo `RabbitMQ` verifica a saúde da conexão **em cascata** antes de cada operação — se a conexão não está aberta, canal e exchange também são considerados inválidos e recriados do zero. Em caso de erro, `RabbitMQ.reset!` descarta todo o estado cacheado.
 
 ### Estrutura do payload
 
@@ -559,7 +542,7 @@ Publica eventos pendentes no RabbitMQ. Disparado de duas formas:
 1. **Imediatamente** após cada operação via `OutboxRelayJob.perform_later`
 2. **Periodicamente** via Solid Queue recurring (a cada 30 segundos) como fallback
 
-O job processa eventos em lotes de 100 com `SKIP LOCKED`, trata erros por evento de forma isolada e classifica falhas em `infrastructure` ou `business` para aplicar a política de retry correta.
+O job verifica a saúde da infraestrutura via `RabbitMQHealth.check!` antes de processar qualquer evento. Se o health check falhar, todos os eventos pendentes do batch recebem tratamento de `infrastructure_retry` sem que o `EventPublisher` seja chamado. Caso passe, processa eventos em lotes de 100 com `SKIP LOCKED`, trata erros por evento de forma isolada e classifica falhas em `infrastructure` ou `business` para aplicar a política de retry correta.
 
 ### Agendamentos (recurring.yml)
 
@@ -588,8 +571,6 @@ O endpoint de login possui proteção contra ataques de força bruta com dois li
 | Por IP | 5 tentativas | Redireciona com alerta "Muitas tentativas de login por este IP" |
 | Por e-mail | 10 tentativas | Redireciona com alerta "Muitas tentativas para este e-mail" |
 
-A verificação por e-mail é **case insensitive**.
-
 ### Papéis de usuário
 
 | Papel | Valor | Permissões |
@@ -597,7 +578,45 @@ A verificação por e-mail é **case insensitive**.
 | `admin` | 0 | Acesso total, incluindo aprovar e rejeitar documentos |
 | `analyst` | 1 | Acesso de leitura, sem permissão para aprovação/rejeição |
 
-As actions `approve`, `reject`, `confirm_approve` e `confirm_reject` do `ValidationDocumentsController` exigem o papel `admin` via `before_action :require_admin!`.
+---
+
+## Armazenamento de Arquivos
+
+O Active Storage é utilizado para upload e armazenamento de arquivos anexados aos `ValidationDocument`. A configuração de storage varia por ambiente.
+
+### Desenvolvimento — MinIO
+
+Em desenvolvimento, os arquivos são armazenados no **MinIO**, um object storage S3-compatível que roda como container Docker. Isso permite testar o fluxo completo de upload e download sem depender de serviços externos.
+
+O Active Storage é configurado para usar o serviço `amazon` apontando para o endpoint local do MinIO:
+
+```yaml
+# config/storage.yml
+minio:
+  service: S3
+  access_key_id: <%= ENV["MINIO_ACCESS_KEY"] %>
+  secret_access_key: <%= ENV["MINIO_SECRET_KEY"] %>
+  region: <%= ENV["MINIO_REGION"] %>
+  bucket: <%= ENV["MINIO_BUCKET"] %>
+  endpoint: <%= ENV["MINIO_ENDPOINT"] %>
+  force_path_style: true
+```
+
+As variáveis de ambiente necessárias:
+
+| Variável | Valor padrão (dev) | Descrição |
+|----------|--------------------|-----------|
+| `MINIO_ACCESS_KEY` | `minio` | Chave de acesso |
+| `MINIO_SECRET_KEY` | `minio123` | Chave secreta |
+| `MINIO_BUCKET` | `doc-validator` | Nome do bucket |
+| `MINIO_ENDPOINT` | `http://minio:9000` | Endpoint da API S3 |
+| `MINIO_REGION` | `us-east-1` | Região (qualquer valor é aceito pelo MinIO) |
+
+O bucket deve existir antes do primeiro upload. Se não for criado automaticamente pelo seed, crie via console do MinIO em `http://localhost:9001`.
+
+### Produção
+
+Em produção, substitua o serviço MinIO por Amazon S3 ou equivalente, ajustando as variáveis de ambiente correspondentes e removendo `endpoint` e `force_path_style` da configuração.
 
 ---
 
@@ -624,6 +643,10 @@ spec/
 │   ├── outbox_events.rb
 │   ├── users.rb
 │   └── validation_documents.rb
+├── integration/
+│   └── rabbitmq/
+│       ├── setup_spec.rb          # valida infraestrutura de filas (passive declare)
+│       └── event_publisher_spec.rb # valida fluxo producer → fila
 ├── jobs/
 │   └── outbox_relay_job_spec.rb
 ├── models/
@@ -652,41 +675,58 @@ spec/
 
 ### Mock do RabbitMQ
 
-O arquivo `spec/support/rabbitmq_mock.rb` impede que qualquer teste tente se conectar ao RabbitMQ real:
+O arquivo `spec/support/rabbitmq_mock.rb` impede que qualquer teste unitário tente se conectar ao RabbitMQ real. O mock é aplicado a todos os specs exceto os marcados com `:integration`:
 
 ```ruby
 RSpec.configure do |config|
-  config.before(:each) do
-    allow(Bunny).to receive(:new).and_return(double("Bunny::Session", start: true, create_channel: double("Channel")))
-    allow(RabbitMQ).to receive(:setup_queues).and_return(true)
+  config.before(:each) do |example|
+    unless example.metadata[:integration]
+      allow(Bunny).to receive(:new).and_return(
+        double("Bunny::Session", start: true, create_channel: double("Channel", confirm_select: true, open?: true), open?: true)
+      )
+      allow(RabbitMQHealth).to receive(:check!).and_return(
+        RabbitMQHealth::HealthStatus.new(healthy: true, details: {})
+      )
+    end
   end
 end
 ```
 
-Nos specs de `EventPublisher` e `OutboxRelayJob`, o `channel` também é mockado para suportar o `wait_for_confirms`:
+O `RabbitMQHealth.check!` é mockado separadamente para que os specs do `OutboxRelayJob` possam testar o caminho feliz sem interferência do health check, e também sobrescrever o mock para testar o caminho de falha de infraestrutura.
 
-```ruby
-let(:channel) { instance_double(Bunny::Channel) }
-before do
-  allow(RabbitMQ).to receive(:channel).and_return(channel)
-  allow(channel).to receive(:wait_for_confirms).and_return(true)
-end
+### Testes de Integração
+
+Os specs em `spec/integration/rabbitmq/` testam o contrato real com o broker usando um RabbitMQ de verdade. São marcados com `:integration` e **não rodam no CI padrão**. Requerem o RabbitMQ disponível e o provisionamento executado:
+
+```bash
+# Subir o RabbitMQ
+docker compose up -d rabbitmq
+
+# Provisionar a infraestrutura
+bin/rails rabbitmq:provision
+
+# Rodar apenas os specs de integração
+bundle exec rspec spec/integration --tag integration
 ```
 
 ### Executando
 
 ```bash
-# Todos os testes
+# Todos os testes unitários (sem RabbitMQ real)
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
 
-# Teste específico
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
+# Apenas os specs de jobs
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs
+
+# Testes de integração (requer RabbitMQ)
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/integration --tag integration
 ```
 
 ### Cobertura atual
 
-- ~260 exemplos, 0 falhas
+- ~260 exemplos unitários, 0 falhas
 - Commands, controllers, jobs, models, repositories, requests e services cobertos
+- Testes de integração com RabbitMQ estruturados em `spec/integration/`
 - System specs (Capybara) pendentes
 
 ---
@@ -695,7 +735,7 @@ docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_rel
 
 ### Pipeline atual (GitHub Actions)
 
-O repositório possui um pipeline de CI configurado em `.github/workflows/ci.yml` com dois jobs independentes que rodam a cada push na `main` e em pull requests.
+O repositório possui um pipeline de CI configurado em `.github/workflows/ci.yml` com jobs independentes que rodam a cada push na `main` e em pull requests.
 
 ```
 push / pull_request
@@ -704,71 +744,24 @@ push / pull_request
    │         │
  lint       test
    │         │
-RuboCop    RSpec
-           (260 exemplos)
+RuboCop    RSpec unitários
+           (~260 exemplos, sem RabbitMQ)
+
+push na main / PR com label "integration"
+        ↓
+   integration
+        │
+   RSpec :integration
+   (com RabbitMQ real via service)
 ```
 
-#### Job: lint
-
-Roda o RuboCop para garantir consistência de estilo:
-
-```yaml
-lint:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v4
-    - uses: ruby/setup-ruby@v1
-      with:
-        ruby-version: 3.4.2
-        bundler-cache: true
-    - name: RuboCop
-      run: bin/rubocop -f github
-```
-
-#### Job: test
-
-Sobe o PostgreSQL como serviço, prepara o banco e roda o RSpec. O RabbitMQ **não é necessário** pois é completamente mockado nos specs:
-
-```yaml
-test:
-  runs-on: ubuntu-latest
-  services:
-    postgres:
-      image: postgres:16-alpine
-      env:
-        POSTGRES_USER: postgres
-        POSTGRES_PASSWORD: postgres
-      ports:
-        - 5432:5432
-  steps:
-    - name: RSpec
-      env:
-        RAILS_ENV: test
-        DATABASE_URL: postgres://postgres:postgres@localhost:5432
-        RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
-      run: |
-        bin/rails db:test:prepare
-        bundle exec rspec
-```
+O job `test` **não requer RabbitMQ** pois todo o broker é mockado nos specs unitários. O job `integration` sobe o RabbitMQ como service do GitHub Actions e roda apenas specs marcados com `:integration`.
 
 #### Secrets necessários
 
 | Secret | Descrição |
 |--------|-----------|
 | `RAILS_MASTER_KEY` | Conteúdo do `config/master.key` |
-
-Configure em: repositório → Settings → Secrets and variables → Actions.
-
-### Expansão futura (CD)
-
-Quando houver ambiente de homologação (ex: EC2), o pipeline pode ser expandido com um job de deploy que roda após o `test` passar, somente na branch `homolog`:
-
-```
-branch homolog → lint + test → deploy via SSH → EC2
-branch main    → lint + test → deploy (produção, quando necessário)
-```
-
-Para ambientes com escala (múltiplas instâncias, load balancer), o fluxo muda para build de imagem Docker + push para registry (ECR) + atualização do serviço no ECS, com rolling deploy automático gerenciado pelo orquestrador.
 
 ---
 
@@ -783,6 +776,7 @@ Para ambientes com escala (múltiplas instâncias, load balancer), o fluxo muda 
 | `db` | postgres:16-alpine | 5433→5432 | PostgreSQL |
 | `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ com painel de gestão |
 | `nginx` | nginx:alpine | 80, 443 | Proxy reverso com HTTPS |
+| `minio` | minio/minio | 9000, 9001 | Object storage S3-compatível |
 
 ### Nginx e HTTPS
 
@@ -796,37 +790,14 @@ Nginx (termina TLS, proxy_pass)
 Rails (Puma)
 ```
 
-#### Estrutura de arquivos
+### MinIO
 
-```
-docker/
-  nginx/
-    nginx.conf        # Configuração do proxy reverso
-  certs/
-    localhost.pem     # Certificado (não versionado)
-    localhost-key.pem # Chave privada (não versionado)
-```
+O MinIO expõe duas interfaces:
 
-#### Geração de certificados locais com mkcert
+- **`:9000`** — API S3 (utilizada pelo Active Storage via `MINIO_ENDPOINT`)
+- **`:9001`** — Console web para gerenciamento de buckets e objetos
 
-Cada desenvolvedor deve gerar seus próprios certificados. Os arquivos **não devem ser versionados** — adicione `docker/certs/*` ao `.gitignore`.
-
-```bash
-# Instalar dependências
-sudo apt update && sudo apt install -y libnss3-tools curl
-
-# Instalar mkcert
-curl -L https://github.com/FiloSottile/mkcert/releases/latest/download/mkcert-v1.4.4-linux-amd64 -o mkcert
-chmod +x mkcert && sudo mv mkcert /usr/local/bin/
-
-# Instalar CA local (uma vez por máquina)
-mkcert -install
-
-# Gerar certificados
-mkdir -p docker/certs && cd docker/certs
-mkcert localhost 127.0.0.1
-chmod 644 docker/certs/*
-```
+O container persiste dados no volume `minio_data`. Para resetar o storage local, inclua `minio_data` no `docker compose down -v`.
 
 ### Volumes persistentes
 
@@ -835,7 +806,8 @@ chmod 644 docker/certs/*
 | `postgres_data` | Dados do PostgreSQL |
 | `rabbitmq_data` | Filas, exchanges e mensagens do RabbitMQ |
 | `bundle_cache` | Gems instaladas |
-| `storage` | Arquivos do Active Storage |
+| `storage` | Arquivos do Active Storage (fallback local) |
+| `minio_data` | Objetos armazenados no MinIO |
 
 ### Entrypoint (bin/docker-entrypoint.sh)
 
@@ -846,24 +818,25 @@ Na inicialização de cada container o entrypoint:
 3. Roda migrations pendentes (`db:migrate`)
 4. Cria as tabelas do Solid Queue se não existirem
 
+> O provisionamento do RabbitMQ (`rails rabbitmq:provision`) **não é executado automaticamente** pelo entrypoint — deve ser rodado explicitamente antes de subir a app ou após recriar os containers com `-v`.
+
 ### Comandos úteis
 
 ```bash
 # Subir todos os serviços
 docker compose up -d
 
-# Derrubar tudo e recriar volumes (ambiente limpo)
-docker compose down -v && docker compose build && docker compose up
+# Provisionar infraestrutura do RabbitMQ (obrigatório após down -v)
+docker compose exec web rails rabbitmq:provision
 
-# Derrubar e subir apenas o RabbitMQ (útil para testar retry de infra)
-docker compose stop rabbitmq
-docker compose start rabbitmq
+# Verificar saúde das filas
+docker compose exec web rails rabbitmq:health
+
+# Derrubar tudo e recriar volumes (ambiente limpo)
+docker compose down -v && docker compose build --no-cache && docker compose up -d
 
 # Ver logs da aplicação
 docker compose logs web --tail=50 -f
-
-# Rodar migrations
-docker compose exec web rails db:migrate
 
 # Acessar o console Rails
 docker compose exec web rails console
@@ -894,16 +867,27 @@ SMTP_PORT=587
 SMTP_DOMAIN=seu_dominio.com
 SMTP_USER=usuario_smtp
 SMTP_PASSWORD=senha_smtp
+# S3 (substitui MinIO em produção)
+MINIO_ACCESS_KEY=sua_access_key_s3
+MINIO_SECRET_KEY=sua_secret_key_s3
+MINIO_BUCKET=nome_do_bucket
+MINIO_REGION=us-east-1
+# MINIO_ENDPOINT não deve ser definido em produção (usa o endpoint padrão da AWS)
 ```
 
 ### Armazenamento de arquivos
 
-Em produção o Active Storage deve ser configurado para usar um storage externo (S3, GCS) em vez do disco local:
+Em produção remova `endpoint` e `force_path_style` da configuração do storage e aponte para o bucket S3 real. O MinIO é exclusivo do ambiente de desenvolvimento.
 
-```ruby
-# config/environments/production.rb
-config.active_storage.service = :amazon
+### Provisionamento do RabbitMQ
+
+Em produção, execute o provisionamento antes de qualquer deploy que altere a topologia de filas:
+
+```bash
+bin/rails rabbitmq:provision
 ```
+
+Monitore `OutboxEvent.failed.group(:failure_reason).count` — crescimento em `infrastructure` indica problema persistente de conexão com o broker; crescimento em `business` indica problema de código (payload ou routing key).
 
 ### Segurança
 
@@ -911,26 +895,3 @@ config.active_storage.service = :amazon
 - Autorização por papel (`role`) já implementada via `require_admin!`
 - HTTPS já configurado via Nginx — em produção, substituir certificados mkcert por certificados válidos (Let's Encrypt ou CA comercial)
 - Revisar headers de segurança (CSP, HSTS)
-
-### Performance
-
-- Índices presentes em `validation_documents` nas colunas `status` e `document_type`
-- Monitorar tamanho da tabela `outbox_events` — o cleanup diário remove eventos publicados há mais de 7 dias
-- Eventos com `status: failed` e `failure_reason: infrastructure` indicam problemas persistentes de conexão com o RabbitMQ — configurar alertas quando o volume crescer
-
-### Monitoramento de eventos falhos
-
-```ruby
-# Falhas por tipo
-OutboxEvent.failed.group(:failure_reason).count
-# => {"infrastructure" => 3, "business" => 1}
-
-# Eventos de infra que esgotaram tentativas
-OutboxEvent.failed.where(failure_reason: :infrastructure).count
-```
-
-Em produção é recomendável configurar um alerta quando `OutboxEvent.failed.count` crescer acima de um threshold, diferenciando falhas de infraestrutura (problema operacional — RabbitMQ) de falhas de negócio (problema de código — payload ou routing key).
-
-### Proxy reverso
-
-O Nginx já está configurado no ambiente local. Em produção, substituir os certificados mkcert por certificados válidos e ajustar o `nginx.conf` com o domínio real. Alternativas incluem Caddy (renovação automática via Let's Encrypt nativa) e terminação TLS no load balancer do provedor de nuvem.

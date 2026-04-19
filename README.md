@@ -9,6 +9,7 @@ Sistema de validação de documentos de candidatos com arquitetura orientada a e
 - **PostgreSQL** 16
 - **RabbitMQ** 3 (com management UI)
 - **Solid Queue** (jobs assíncronos)
+- **MinIO** (object storage S3-compatível)
 - **Nginx** (proxy reverso com HTTPS)
 - **Docker** + **Docker Compose**
 
@@ -48,6 +49,13 @@ POSTGRES_PASSWORD=sua_senha
 # RabbitMQ
 RABBITMQ_USER=doc_validator
 RABBITMQ_PASSWORD=sua_senha
+
+# MinIO (object storage local)
+MINIO_ACCESS_KEY=minio
+MINIO_SECRET_KEY=minio123
+MINIO_BUCKET=doc-validator
+MINIO_ENDPOINT=http://minio:9000
+MINIO_REGION=us-east-1
 
 # Rails
 RAILS_MASTER_KEY=          # conteúdo de config/master.key
@@ -89,11 +97,10 @@ Na raiz do projeto:
 ```bash
 mkdir -p docker/certs
 cd docker/certs
-
 mkcert localhost 127.0.0.1
 ```
 
-> O mkcert pode gerar nomes com `+1`. Se isso acontecer, renomeie para manter consistência:
+> O mkcert pode gerar nomes com `+1`. Se isso acontecer, renomeie:
 >
 > ```bash
 > mv localhost+1.pem localhost.pem
@@ -125,9 +132,21 @@ docker compose up --build
 
 Na primeira execução o banco será criado e as migrations executadas automaticamente.
 
-### 5. Popule o banco com dados iniciais
+### 5. Provisione a infraestrutura do RabbitMQ
 
-Em outro terminal:
+```bash
+docker compose exec web rails rabbitmq:provision
+```
+
+Este passo é **obrigatório** antes do primeiro uso e sempre que os containers forem recriados com `down -v`. Ele cria o exchange, as filas e os bindings a partir do arquivo `config/rabbitmq_definitions.json`.
+
+### 6. Crie o bucket no MinIO
+
+Acesse o console do MinIO em `http://localhost:9001` com as credenciais `minio` / `minio123` e crie o bucket `doc-validator`.
+
+> Se o seed ou o entrypoint já criar o bucket automaticamente, este passo pode ser pulado.
+
+### 7. Popule o banco com dados iniciais
 
 ```bash
 docker compose exec web bundle exec rails db:seed
@@ -140,15 +159,16 @@ Isso cria a empresa e o usuário admin padrão:
 | E-mail | admin@docvalidator.com |
 | Senha | senha123 |
 
-### 6. Acesse a aplicação
+### 8. Acesse a aplicação
 
 | Serviço | URL |
 |---------|-----|
 | Aplicação (HTTPS) | https://localhost |
 | RabbitMQ Management | http://localhost:15672 |
+| MinIO Console | http://localhost:9001 |
 | E-mails (desenvolvimento) | http://localhost:3000/letter_opener |
 
-> HTTP (`http://localhost`) é redirecionado automaticamente para HTTPS. O navegador deve exibir conexão segura sem warnings.
+> HTTP (`http://localhost`) é redirecionado automaticamente para HTTPS.
 
 ---
 
@@ -158,9 +178,6 @@ Isso cria a empresa e o usuário admin padrão:
 
 ```bash
 # Subir
-docker compose up
-
-# Subir em background
 docker compose up -d
 
 # Parar (preserva dados)
@@ -169,9 +186,21 @@ docker compose stop
 # Parar e remover containers (preserva volumes)
 docker compose down
 
-# Parar e remover tudo incluindo banco e filas
+# Parar e remover tudo incluindo banco, filas e storage
 docker compose down -v
 ```
+
+### RabbitMQ
+
+```bash
+# Provisionar exchanges, filas e bindings
+docker compose exec web rails rabbitmq:provision
+
+# Verificar saúde das filas
+docker compose exec web rails rabbitmq:health
+```
+
+> Sempre execute `rabbitmq:provision` após recriar os containers com `down -v`.
 
 ### Rails
 
@@ -197,9 +226,6 @@ docker compose logs -f web
 
 # Apenas o worker (Solid Queue)
 docker compose logs -f worker
-
-# Apenas o Nginx
-docker compose logs -f nginx
 ```
 
 ---
@@ -207,27 +233,36 @@ docker compose logs -f nginx
 ## Testes
 
 ```bash
-# Sem lint
+# Todos os testes unitários (sem RabbitMQ real)
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
 
-# Com lint
-docker compose exec web bundle exec rspec LINT=true
-
 # Arquivo específico
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/models/outbox_event_spec.rb
-
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
 ```
 
-Localmente (sem Docker):
+### Testes de integração (com RabbitMQ real)
+
+Os specs em `spec/integration/` testam o contrato com o broker de verdade. Requerem o RabbitMQ rodando e a infraestrutura provisionada:
 
 ```bash
-bundle exec rspec
-LINT=true bundle exec rspec
+docker compose up -d rabbitmq
+docker compose exec web rails rabbitmq:provision
+docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/integration --tag integration
 ```
+
+Esses specs **não rodam no CI padrão** — são executados apenas no job `integration`, que é ativado em pushes na `main` ou em PRs com a label `integration`.
 
 ---
 
 ## RabbitMQ
+
+### Provisionamento
+
+A infraestrutura de filas não é criada automaticamente pela aplicação. Execute após qualquer `down -v`:
+
+```bash
+docker compose exec web rails rabbitmq:provision
+```
 
 ### Acessando o painel
 
@@ -245,7 +280,7 @@ Acesse `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITM
    - Routing key: `document.*`
    - Clique em **Bind**
 
-3. Para ver as mensagens: **Get messages** → ajuste o campo **Messages** para a quantidade desejada → **Get Message(s)**
+3. Para ver as mensagens: **Get messages** → ajuste o campo **Messages** → **Get Message(s)**
 
 ### Eventos publicados
 
@@ -255,29 +290,41 @@ Acesse `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITM
 | Documento aprovado | `document.approved` | Aprovação por um analista |
 | Documento rejeitado | `document.rejected` | Rejeição por um analista |
 
-### Exchange
+---
 
-- **Nome:** `doc_validator.events`
-- **Tipo:** Topic
-- **Durável:** sim
+## MinIO
 
-Consumidores em qualquer linguagem podem se inscrever usando o padrão `document.*` ou routing keys específicas.
+O MinIO é o object storage local utilizado pelo Active Storage para armazenar os arquivos anexados aos documentos. É um serviço S3-compatível que permite simular o comportamento do Amazon S3 sem depender de serviços externos.
+
+### Acessando o console
+
+Acesse `http://localhost:9001` com as credenciais `minio` / `minio123`.
+
+### API S3
+
+O endpoint da API S3 está disponível em `http://localhost:9000`. O Active Storage já está configurado para usá-lo via `MINIO_ENDPOINT`.
+
+### Resetando o storage
+
+Para limpar todos os arquivos armazenados:
+
+```bash
+docker compose down -v
+docker compose up -d
+docker compose exec web rails rabbitmq:provision
+```
+
+O volume `minio_data` é removido junto com os demais no `down -v`.
 
 ---
 
 ## E-mails em desenvolvimento
 
-Os e-mails enviados pela aplicação (ex: recuperação de senha) não são entregues de verdade — são interceptados e ficam disponíveis em:
+Os e-mails enviados pela aplicação são interceptados e ficam disponíveis em:
 
 ```
 http://localhost:3000/letter_opener
 ```
-
-Para testar o fluxo de recuperação de senha:
-
-1. Acesse `http://localhost:3000/users/password/new`
-2. Preencha o e-mail e clique em **Enviar instruções**
-3. Acesse `http://localhost:3000/letter_opener` para visualizar o e-mail com o link de redefinição
 
 ---
 
@@ -289,48 +336,10 @@ O fluxo é:
 
 1. Ação do usuário (criar/aprovar/rejeitar documento)
 2. `OutboxEvent` salvo no banco dentro da mesma transação
-3. `OutboxRelayJob` agendado via Solid Queue publica no RabbitMQ a cada 30 segundos
-4. Evento marcado como `published` após confirmação
-5. Limpeza automática de eventos publicados há mais de 7 dias (produção)
-
----
-
-## Desenvolvimento local (sem Docker)
-
-Requer PostgreSQL e RabbitMQ instalados localmente.
-
-```bash
-bundle install
-bin/dev
-```
-
----
-
-## Produção
-
-Para produção, atualize o `.env` com:
-
-```env
-RAILS_ENV=production
-DATABASE_URL=postgresql://usuario:senha@host:5432/doc_validator_production
-RABBITMQ_HOST=seu_host_rabbitmq
-RAILS_MASTER_KEY=sua_master_key
-SECRET_KEY_BASE=seu_secret_key_base
-
-# Mailer
-APP_HOST=seu_dominio.com
-SMTP_HOST=smtp.seu_provedor.com
-SMTP_PORT=587
-SMTP_DOMAIN=seu_dominio.com
-SMTP_USER=seu_usuario_smtp
-SMTP_PASSWORD=sua_senha_smtp
-```
-
-E execute:
-
-```bash
-docker compose up --build
-```
+3. `OutboxRelayJob` verifica a saúde das filas via `RabbitMQHealth.check!`
+4. Eventos publicados no RabbitMQ com publisher confirms
+5. Evento marcado como `published` após confirmação
+6. Limpeza automática de eventos publicados há mais de 7 dias
 
 ---
 
@@ -338,24 +347,35 @@ docker compose up --build
 
 **Certificado não confiável no navegador**
 
-Execute novamente e reinicie o navegador:
-
 ```bash
 mkcert -install
+# reinicie o navegador
 ```
+
+**RabbitMQ sem filas após recriar os containers**
+
+```bash
+docker compose exec web rails rabbitmq:provision
+```
+
+**Arquivos não carregam / erro no upload**
+
+Verifique se o bucket existe no MinIO (`http://localhost:9001`) e se as variáveis `MINIO_*` estão corretas no `.env`.
 
 **Nginx não inicia**
 
 ```bash
-docker logs nginx
+docker compose logs nginx
+ls docker/certs   # verifique se os certificados existem
 ```
 
-**Erro de conexão HTTPS**
+**OutboxEvents acumulando em pending**
 
-Verifique se os arquivos de certificado existem:
+Verifique se o worker está rodando:
 
 ```bash
-ls docker/certs
+docker compose ps worker
+docker compose logs worker --tail=20
 ```
 
 ---
