@@ -66,6 +66,7 @@ jobs:
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
+
       rabbitmq:
         image: rabbitmq:3-management
         ports:
@@ -75,17 +76,32 @@ jobs:
           RABBITMQ_DEFAULT_USER: doc_validator
           RABBITMQ_DEFAULT_PASS: senha123
         options: >-
-          --health-cmd="curl -f http://localhost:15672 || exit 1"
+          --health-cmd="rabbitmq-diagnostics ping"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+
     steps:
-      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips-dev
+      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips-dev curl
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: 3.4.2
           bundler-cache: true
+
+      - name: Esperar RabbitMQ management
+        run: |
+          for i in {1..20}; do
+            if curl -u doc_validator:senha123 http://localhost:15672/api/overview >/dev/null 2>&1; then
+              echo "RabbitMQ management pronto"
+              exit 0
+            fi
+            echo "Aguardando RabbitMQ management..."
+            sleep 3
+          done
+          echo "RabbitMQ não subiu a tempo"
+          exit 1
+
       - name: Provisionar RabbitMQ
         env:
           RAILS_ENV: test
@@ -97,6 +113,7 @@ jobs:
         run: |
           bin/rails db:test:prepare
           bin/rails rabbitmq:provision
+
       - name: RSpec integração
         env:
           RAILS_ENV: test
@@ -107,3 +124,4 @@ jobs:
           RABBITMQ_USER: doc_validator
           RABBITMQ_PASSWORD: senha123
         run: bundle exec rspec spec/integration --tag integration
+        
