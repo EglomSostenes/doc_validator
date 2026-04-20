@@ -67,14 +67,15 @@ jobs:
           --health-timeout=5s
           --health-retries=5
       rabbitmq:
-        image: rabbitmq:3-alpine
+        image: rabbitmq:3-management
         ports:
           - 5672:5672
+          - 15672:15672
         env:
           RABBITMQ_DEFAULT_USER: doc_validator
           RABBITMQ_DEFAULT_PASS: senha123
         options: >-
-          --health-cmd="rabbitmq-diagnostics ping"
+          --health-cmd="curl -f http://localhost:15672 || exit 1"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
