@@ -164,7 +164,8 @@ Isso cria a empresa e o usuário admin padrão:
 | Serviço | URL |
 |---------|-----|
 | Aplicação (HTTPS) | https://localhost |
-| RabbitMQ Management | http://localhost:15672 |
+| RabbitMQ Management (dev) | http://localhost:15672 |
+| RabbitMQ Management (test) | http://localhost:15673 |
 | MinIO Console | http://localhost:9001 |
 | E-mails (desenvolvimento) | http://localhost:3000/letter_opener |
 
@@ -193,14 +194,20 @@ docker compose down -v
 ### RabbitMQ
 
 ```bash
-# Provisionar exchanges, filas e bindings
+# Provisionar exchanges, filas e bindings (desenvolvimento)
 docker compose exec web rails rabbitmq:provision
+
+# Provisionar exchanges, filas e bindings (testes)
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
 
 # Verificar saúde das filas
 docker compose exec web rails rabbitmq:health
 ```
 
-> Sempre execute `rabbitmq:provision` após recriar os containers com `down -v`.
+> Sempre execute `rabbitmq:provision` após recriar os containers com `down -v`, tanto para o broker de desenvolvimento quanto para o de testes.
 
 ### Rails
 
@@ -234,7 +241,8 @@ docker compose logs -f worker
 
 ```bash
 # Todos os testes unitários (sem RabbitMQ real)
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
+docker compose exec -e RAILS_ENV=test web bundle exec rspec \
+  --exclude-pattern "spec/integration/**/*_spec.rb"
 
 # Arquivo específico
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_relay_job_spec.rb
@@ -242,12 +250,24 @@ docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs/outbox_rel
 
 ### Testes de integração (com RabbitMQ real)
 
-Os specs em `spec/integration/` testam o contrato com o broker de verdade. Requerem o RabbitMQ rodando e a infraestrutura provisionada:
+Os specs em `spec/integration/` testam o contrato com o broker de verdade usando o `rabbitmq_test` — um container dedicado, isolado do broker de desenvolvimento. Mensagens de desenvolvimento nunca são afetadas.
 
 ```bash
-docker compose up -d rabbitmq
-docker compose exec web rails rabbitmq:provision
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/integration --tag integration
+# Subir o RabbitMQ de testes (se ainda não estiver rodando)
+docker compose up -d rabbitmq_test
+
+# Provisionar a infraestrutura no broker de testes
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
+
+# Rodar os specs de integração
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e INTEGRATION=true \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bundle exec rspec spec/integration --tag integration
 ```
 
 Esses specs **não rodam no CI padrão** — são executados apenas no job `integration`, que é ativado em pushes na `main` ou em PRs com a label `integration`.
@@ -261,12 +281,24 @@ Esses specs **não rodam no CI padrão** — são executados apenas no job `inte
 A infraestrutura de filas não é criada automaticamente pela aplicação. Execute após qualquer `down -v`:
 
 ```bash
+# Broker de desenvolvimento
 docker compose exec web rails rabbitmq:provision
+
+# Broker de testes
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
 ```
 
-### Acessando o painel
+### Acessando os painéis
 
-Acesse `http://localhost:15672` com as credenciais definidas no `.env` (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`).
+| Broker | URL | Uso |
+|--------|-----|-----|
+| Desenvolvimento | http://localhost:15672 | Mensagens reais da app |
+| Testes | http://localhost:15673 | Isolado para specs de integração |
+
+As credenciais são as definidas no `.env` (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`).
 
 ### Criando uma fila para visualizar mensagens
 
@@ -355,7 +387,14 @@ mkcert -install
 **RabbitMQ sem filas após recriar os containers**
 
 ```bash
+# desenvolvimento
 docker compose exec web rails rabbitmq:provision
+
+# testes
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
 ```
 
 **Arquivos não carregam / erro no upload**
@@ -376,6 +415,18 @@ Verifique se o worker está rodando:
 ```bash
 docker compose ps worker
 docker compose logs worker --tail=20
+```
+
+**Testes de integração falhando com "Connection refused"**
+
+Verifique se o `rabbitmq_test` está rodando e provisionado:
+
+```bash
+docker compose ps rabbitmq_test
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:health
 ```
 
 ---

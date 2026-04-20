@@ -14,9 +14,13 @@ development:
 
 test:
   <<: *default
+  host: <%= ENV.fetch("RABBITMQ_HOST", "localhost") %>
+  user: <%= ENV.fetch("RABBITMQ_USER", "doc_validator") %>
+  password: <%= ENV.fetch("RABBITMQ_PASSWORD", "senha123") %>
 
 production:
   <<: *default
   host: <%= ENV["RABBITMQ_HOST"] %>
   user: <%= ENV["RABBITMQ_USER"] %>
   password: <%= ENV["RABBITMQ_PASSWORD"] %>
+  

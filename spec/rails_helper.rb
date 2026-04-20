@@ -27,6 +27,7 @@ RSpec.configure do |config|
   config.before(:each) do
     Rails.cache.clear
   end
+  config.filter_run_excluding :integration unless ENV["INTEGRATION"].present?
 end
 
 Shoulda::Matchers.configure do |config|

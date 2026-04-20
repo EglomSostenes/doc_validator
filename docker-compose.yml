@@ -126,6 +126,22 @@ services:
     ports:
       - "9000:9000"   # API (S3)
       - "9001:9001"   # Console web
+  rabbitmq_test:
+    image: rabbitmq:3-management
+    hostname: rabbit-doc-validator-test
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_test_data:/var/lib/rabbitmq
+    ports:
+      - "5673:5672"    # porta diferente para não conflitar
+      - "15673:15672"  # management UI separado
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:
@@ -133,3 +149,5 @@ volumes:
   bundle_cache:
   storage:
   minio_data:
+  rabbitmq_test_data:
+  
