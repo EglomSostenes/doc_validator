@@ -33,6 +33,7 @@ app/
 ├── commands/          # Encapsulam operações de negócio (criar, aprovar, rejeitar)
 ├── controllers/       # Orquestram o fluxo HTTP
 ├── jobs/              # Processamento assíncrono
+│   └── outbox_relay/  # Handlers de falha desacoplados por tipo de erro
 ├── models/            # Entidades e regras de dados
 ├── repositories/      # Abstração de acesso a dados
 ├── services/          # Lógica de infraestrutura (publicação de eventos, health check)
@@ -355,20 +356,20 @@ A garantia é possível porque o `OutboxEvent` é salvo **na mesma transação**
 
 ### Controle de Concorrência
 
-O `OutboxRelayJob` utiliza `SELECT FOR UPDATE SKIP LOCKED` para garantir que múltiplos workers não processem o mesmo evento simultaneamente. Cada evento é processado em sua própria transação individual, garantindo atomicidade entre o publish e o `update!`:
+O `OutboxRelayJob` utiliza `SELECT FOR UPDATE SKIP LOCKED` para garantir que múltiplos workers não processem o mesmo evento simultaneamente. Cada evento é processado em sua própria transação individual, garantindo atomicidade entre o publish e o `update!`.
 
-```ruby
-OutboxEvent.publishable
-           .limit(BATCH_SIZE)        # 100 eventos por lote
-           .lock("FOR UPDATE SKIP LOCKED")
-           .each do |event|
-  ActiveRecord::Base.transaction do
-    event.lock!                      # re-adquire o lock na transação
-    EventPublisher.publish(event)
-    event.update!(status: :published, published_at: Time.current)
-  end
-end
+### Handlers de Falha
+
+O tratamento de erros do `OutboxRelayJob` é desacoplado em classes dedicadas dentro de `app/jobs/outbox_relay/`:
+
 ```
+app/jobs/outbox_relay/
+├── failure_handler.rb        # interface base e factory (FailureHandler.for(error))
+├── infrastructure_failure.rb # lógica de retry para erros de infra
+└── business_failure.rb       # lógica de retry para erros de negócio
+```
+
+O `FailureHandler.for(error)` é o único ponto de decisão sobre qual handler aplicar — adicionar um novo tipo de falha no futuro é apenas criar uma nova subclasse.
 
 ### Infraestrutura de Filas
 
@@ -421,7 +422,6 @@ RabbitMQHealth::REQUIRED_QUEUES = %w[doc_validator.main_queue]
 **Boot da aplicação** — verifica e loga warnings sem abortar:
 
 ```ruby
-# config/initializers/rabbitmq.rb
 Rails.application.config.to_prepare do
   next if Rails.env.test?
   status = ::RabbitMQHealth.check
@@ -436,7 +436,7 @@ def perform
   RabbitMQHealth.check!  # levanta InfrastructureNotReady se falhar
   # ...
 rescue RabbitMQHealth::InfrastructureNotReady => e
-  # aplica handle_infrastructure_failure em todos os eventos pendentes do batch
+  # aplica InfrastructureFailure em todos os eventos pendentes do batch
 end
 ```
 
@@ -542,7 +542,7 @@ Publica eventos pendentes no RabbitMQ. Disparado de duas formas:
 1. **Imediatamente** após cada operação via `OutboxRelayJob.perform_later`
 2. **Periodicamente** via Solid Queue recurring (a cada 30 segundos) como fallback
 
-O job verifica a saúde da infraestrutura via `RabbitMQHealth.check!` antes de processar qualquer evento. Se o health check falhar, todos os eventos pendentes do batch recebem tratamento de `infrastructure_retry` sem que o `EventPublisher` seja chamado. Caso passe, processa eventos em lotes de 100 com `SKIP LOCKED`, trata erros por evento de forma isolada e classifica falhas em `infrastructure` ou `business` para aplicar a política de retry correta.
+O job verifica a saúde da infraestrutura via `RabbitMQHealth.check!` antes de processar qualquer evento. Se o health check falhar, todos os eventos pendentes do batch são tratados pelo `OutboxRelay::InfrastructureFailure` sem que o `EventPublisher` seja chamado. Caso passe, processa eventos em lotes de 100 com `SKIP LOCKED` e delega o tratamento de erros para `OutboxRelay::FailureHandler.for(error)`, que instancia o handler correto conforme o tipo de exceção.
 
 ### Agendamentos (recurring.yml)
 
@@ -645,8 +645,9 @@ spec/
 │   └── validation_documents.rb
 ├── integration/
 │   └── rabbitmq/
-│       ├── setup_spec.rb          # valida infraestrutura de filas (passive declare)
-│       └── event_publisher_spec.rb # valida fluxo producer → fila
+│       ├── setup_spec.rb           # valida infraestrutura de filas via Management API
+│       ├── event_publisher_spec.rb # valida fluxo producer → fila e formato do payload
+│       └── health_spec.rb          # valida RabbitMQHealth contra broker real
 ├── jobs/
 │   └── outbox_relay_job_spec.rb
 ├── models/
@@ -696,37 +697,60 @@ O `RabbitMQHealth.check!` é mockado separadamente para que os specs do `OutboxR
 
 ### Testes de Integração
 
-Os specs em `spec/integration/rabbitmq/` testam o contrato real com o broker usando um RabbitMQ de verdade. São marcados com `:integration` e **não rodam no CI padrão**. Requerem o RabbitMQ disponível e o provisionamento executado:
+Os specs em `spec/integration/rabbitmq/` testam o contrato real com o broker. São marcados com `:integration` e **não rodam no CI padrão**. Requerem o `rabbitmq_test` rodando e provisionado — um container dedicado para testes, completamente isolado do broker de desenvolvimento:
 
 ```bash
-# Subir o RabbitMQ
-docker compose up -d rabbitmq
+# Subir o RabbitMQ de testes
+docker compose up -d rabbitmq_test
 
-# Provisionar a infraestrutura
-bin/rails rabbitmq:provision
+# Provisionar a infraestrutura no broker de testes
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
 
-# Rodar apenas os specs de integração
-bundle exec rspec spec/integration --tag integration
+# Rodar os specs de integração
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e INTEGRATION=true \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bundle exec rspec spec/integration --tag integration
 ```
+
+O `setup_spec.rb` utiliza a **Management API HTTP** do RabbitMQ para inspecionar os argumentos das filas (TTL, dead letter), já que o passive declare do Bunny não retorna os argumentos no objeto Ruby.
+
+### Isolamento entre ambientes
+
+```
+rabbitmq       → porta 5672  / 15672  → desenvolvimento
+rabbitmq_test  → porta 5673  / 15673  → testes de integração
+```
+
+O `before(:each)` dos specs faz `.purge` na fila de testes sem risco de afetar mensagens do ambiente de desenvolvimento.
 
 ### Executando
 
 ```bash
 # Todos os testes unitários (sem RabbitMQ real)
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec
+docker compose exec -e RAILS_ENV=test web bundle exec rspec \
+  --exclude-pattern "spec/integration/**/*_spec.rb"
 
 # Apenas os specs de jobs
 docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/jobs
 
-# Testes de integração (requer RabbitMQ)
-docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/integration --tag integration
+# Testes de integração (requer rabbitmq_test provisionado)
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e INTEGRATION=true \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bundle exec rspec spec/integration --tag integration
 ```
 
 ### Cobertura atual
 
-- ~260 exemplos unitários, 0 falhas
+- 271 exemplos unitários, 0 falhas
+- 14 exemplos de integração, 0 falhas
 - Commands, controllers, jobs, models, repositories, requests e services cobertos
-- Testes de integração com RabbitMQ estruturados em `spec/integration/`
 - System specs (Capybara) pendentes
 
 ---
@@ -735,7 +759,7 @@ docker compose exec -e RAILS_ENV=test web bundle exec rspec spec/integration --t
 
 ### Pipeline atual (GitHub Actions)
 
-O repositório possui um pipeline de CI configurado em `.github/workflows/ci.yml` com jobs independentes que rodam a cada push na `main` e em pull requests.
+O repositório possui um pipeline de CI configurado em `.github/workflows/ci.yml` com três jobs independentes.
 
 ```
 push / pull_request
@@ -745,23 +769,25 @@ push / pull_request
  lint       test
    │         │
 RuboCop    RSpec unitários
-           (~260 exemplos, sem RabbitMQ)
+           (271 exemplos, sem RabbitMQ)
 
 push na main / PR com label "integration"
         ↓
    integration
         │
    RSpec :integration
-   (com RabbitMQ real via service)
+   (14 exemplos, RabbitMQ real via service)
 ```
 
-O job `test` **não requer RabbitMQ** pois todo o broker é mockado nos specs unitários. O job `integration` sobe o RabbitMQ como service do GitHub Actions e roda apenas specs marcados com `:integration`.
+O job `test` **não requer RabbitMQ** pois todo o broker é mockado nos specs unitários. O job `integration` sobe o RabbitMQ como service isolado do GitHub Actions, provisiona a infraestrutura e roda apenas specs marcados com `:integration`. É ativado automaticamente em pushes na `main` ou sob demanda em PRs com a label `integration`.
 
 #### Secrets necessários
 
 | Secret | Descrição |
 |--------|-----------|
 | `RAILS_MASTER_KEY` | Conteúdo do `config/master.key` |
+
+Configure em: repositório → Settings → Secrets and variables → Actions.
 
 ---
 
@@ -774,7 +800,8 @@ O job `test` **não requer RabbitMQ** pois todo o broker é mockado nos specs un
 | `web` | doc_validator-web | 3000 | Aplicação Rails |
 | `worker` | doc_validator-worker | — | Solid Queue worker |
 | `db` | postgres:16-alpine | 5433→5432 | PostgreSQL |
-| `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ com painel de gestão |
+| `rabbitmq` | rabbitmq:3-management | 5672, 15672 | RabbitMQ de desenvolvimento |
+| `rabbitmq_test` | rabbitmq:3-management | 5673, 15673 | RabbitMQ dedicado para testes de integração |
 | `nginx` | nginx:alpine | 80, 443 | Proxy reverso com HTTPS |
 | `minio` | minio/minio | 9000, 9001 | Object storage S3-compatível |
 
@@ -804,7 +831,8 @@ O container persiste dados no volume `minio_data`. Para resetar o storage local,
 | Volume | O que armazena |
 |--------|---------------|
 | `postgres_data` | Dados do PostgreSQL |
-| `rabbitmq_data` | Filas, exchanges e mensagens do RabbitMQ |
+| `rabbitmq_data` | Filas, exchanges e mensagens do RabbitMQ de desenvolvimento |
+| `rabbitmq_test_data` | Filas, exchanges e mensagens do RabbitMQ de testes |
 | `bundle_cache` | Gems instaladas |
 | `storage` | Arquivos do Active Storage (fallback local) |
 | `minio_data` | Objetos armazenados no MinIO |
@@ -826,8 +854,14 @@ Na inicialização de cada container o entrypoint:
 # Subir todos os serviços
 docker compose up -d
 
-# Provisionar infraestrutura do RabbitMQ (obrigatório após down -v)
+# Provisionar infraestrutura do RabbitMQ de desenvolvimento (obrigatório após down -v)
 docker compose exec web rails rabbitmq:provision
+
+# Provisionar infraestrutura do RabbitMQ de testes
+docker compose exec \
+  -e RAILS_ENV=test \
+  -e RABBITMQ_HOST=rabbitmq_test \
+  web bin/rails rabbitmq:provision
 
 # Verificar saúde das filas
 docker compose exec web rails rabbitmq:health

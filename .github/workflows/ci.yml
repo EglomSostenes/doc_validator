@@ -39,11 +39,89 @@ jobs:
         with:
           ruby-version: 3.4.2
           bundler-cache: true
-      - name: RSpec
+      - name: RSpec unitários
         env:
           RAILS_ENV: test
           DATABASE_URL: postgres://postgres:postgres@localhost:5432
           RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
         run: |
           bin/rails db:test:prepare
-          bundle exec rspec
+          bundle exec rspec --exclude-pattern "spec/integration/**/*_spec.rb"
+
+  integration:
+    runs-on: ubuntu-latest
+    if: |
+      github.ref == 'refs/heads/main' ||
+      contains(github.event.pull_request.labels.*.name, 'integration')
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+      rabbitmq:
+        image: rabbitmq:3-management
+        ports:
+          - 5672:5672
+          - 15672:15672
+        env:
+          RABBITMQ_DEFAULT_USER: doc_validator
+          RABBITMQ_DEFAULT_PASS: senha123
+        options: >-
+          --health-cmd="rabbitmq-diagnostics ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips-dev curl
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 3.4.2
+          bundler-cache: true
+
+      - name: Esperar RabbitMQ management
+        run: |
+          for i in {1..20}; do
+            if curl -u doc_validator:senha123 http://localhost:15672/api/overview >/dev/null 2>&1; then
+              echo "RabbitMQ management pronto"
+              exit 0
+            fi
+            echo "Aguardando RabbitMQ management..."
+            sleep 3
+          done
+          echo "RabbitMQ não subiu a tempo"
+          exit 1
+
+      - name: Provisionar RabbitMQ
+        env:
+          RAILS_ENV: test
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432
+          RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
+          RABBITMQ_HOST: localhost
+          RABBITMQ_USER: doc_validator
+          RABBITMQ_PASSWORD: senha123
+        run: |
+          bin/rails db:test:prepare
+          bin/rails rabbitmq:provision
+
+      - name: RSpec integração
+        env:
+          RAILS_ENV: test
+          INTEGRATION: "true"
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432
+          RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
+          RABBITMQ_HOST: localhost
+          RABBITMQ_USER: doc_validator
+          RABBITMQ_PASSWORD: senha123
+        run: bundle exec rspec spec/integration --tag integration
+        

@@ -107,10 +107,10 @@ RSpec.describe OutboxRelayJob, type: :job do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:warn).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por negócio/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por business/
           )
           expect(Rails.logger).to have_received(:warn).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_2.id} falhou por negócio/
+            /\[OutboxRelayJob\] Evento #{pending_event_2.id} falhou por business/
           )
         end
 
@@ -161,10 +161,10 @@ RSpec.describe OutboxRelayJob, type: :job do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:error).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de negócio/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de business/
           )
           expect(Rails.logger).to have_received(:error).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_2.id} esgotou tentativas de negócio/
+            /\[OutboxRelayJob\] Evento #{pending_event_2.id} esgotou tentativas de business/
           )
         end
 
@@ -237,7 +237,7 @@ RSpec.describe OutboxRelayJob, type: :job do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:warn).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por infra/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} falhou por infrastructure/
           )
         end
 
@@ -288,7 +288,7 @@ RSpec.describe OutboxRelayJob, type: :job do
           described_class.new.perform
 
           expect(Rails.logger).to have_received(:error).with(
-            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de infra/
+            /\[OutboxRelayJob\] Evento #{pending_event_1.id} esgotou tentativas de infrastructure/
           )
         end
       end
@@ -300,7 +300,7 @@ RSpec.describe OutboxRelayJob, type: :job do
           RabbitMQHealth::InfrastructureNotReady, "fila não encontrada"
         )
         allow(Rails.logger).to receive(:error)
-        allow(EventPublisher).to receive(:publish) # necessário para o have_received funcionar
+        allow(EventPublisher).to receive(:publish)
       end
 
       it "não chama o EventPublisher" do
