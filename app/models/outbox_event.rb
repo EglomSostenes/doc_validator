@@ -5,7 +5,7 @@ class OutboxEvent < ApplicationRecord
   INFRASTRUCTURE_RETRY_INTERVALS = [ 1.minute, 5.minutes, 15.minutes, 1.hour, 6.hours ].freeze
   MAX_INFRASTRUCTURE_RETRIES = INFRASTRUCTURE_RETRY_INTERVALS.size
 
-  enum :status, { pending: 0, published: 1, failed: 2 }, prefix: :status
+  enum :status, { pending: 0, published: 1, failed: 2, processing: 3 }, prefix: :status
   enum :failure_reason, { business: "business", infrastructure: "infrastructure" }, prefix: true
 
   validates :event_type, presence: true
