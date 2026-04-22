@@ -4,6 +4,8 @@ class OutboxRelayJob < ApplicationJob
   BATCH_SIZE = 100
 
   def perform
+    return unless OutboxConfig.direct_publish_enabled?
+
     RabbitMQHealth.check!
 
     OutboxEvent.publishable

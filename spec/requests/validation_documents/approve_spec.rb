@@ -1,6 +1,10 @@
 require "rails_helper"
 
 RSpec.describe "ValidationDocuments - Approve", type: :request do
+  # Incluímos o contexto compartilhado para garantir que o sistema de Outbox
+  # esteja ativado, permitindo o enfileiramento do Job no ambiente de CI.
+  include_context "com outbox ativado"
+
   # Centralizamos as dependências para evitar repetição
   let(:company)   { create(:company) }
   let(:admin)     { create(:user, :admin, company: company) }
@@ -33,6 +37,7 @@ RSpec.describe "ValidationDocuments - Approve", type: :request do
 
       it "muda o status do documento, cria auditoria e registra outbox" do
         # Testamos o "fio da meada" completo (Integração)
+        # Com o include_context, o matcher enqueue_job funcionará corretamente no CI
         expect {
           patch url, params: params
         }.to change(DocumentActivity, :count).by(1)

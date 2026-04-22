@@ -1,11 +1,34 @@
 require "rails_helper"
 
 RSpec.describe OutboxRelayJob, type: :job do
+  # Incluímos o contexto para garantir que o Job execute por padrão no CI
+  include_context "com outbox ativado"
+
   describe "#perform" do
     let!(:pending_event_1) { create(:outbox_event, status: :pending) }
     let!(:pending_event_2) { create(:outbox_event, status: :pending) }
     let!(:published_event) { create(:outbox_event, :published) }
     let!(:failed_event)    { create(:outbox_event, :failed) }
+
+    context "quando o relay está desativado via configuração" do
+      before do
+        # Sobrescrevemos o shared_context apenas para este cenário de teste
+        allow(OutboxConfig).to receive(:direct_publish_enabled?).and_return(false)
+        allow(EventPublisher).to receive(:publish)
+      end
+
+      it "não busca eventos pendentes e não chama o EventPublisher" do
+        expect(OutboxEvent).not_to receive(:publishable)
+        described_class.new.perform
+        expect(EventPublisher).not_to have_received(:publish)
+      end
+
+      it "não altera o status de nenhum evento" do
+        described_class.new.perform
+        expect(pending_event_1.reload).to be_status_pending
+        expect(pending_event_2.reload).to be_status_pending
+      end
+    end
 
     context "quando a publicação é bem sucedida" do
       before do
