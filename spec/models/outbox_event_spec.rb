@@ -7,7 +7,7 @@ RSpec.describe OutboxEvent, type: :model do
   end
 
   describe "enums" do
-    it { is_expected.to define_enum_for(:status).with_values(pending: 0, published: 1, failed: 2).with_prefix(:status) }
+    it { is_expected.to define_enum_for(:status).with_values(pending: 0, published: 1, failed: 2, processing: 3).with_prefix(:status) }
     it { is_expected.to define_enum_for(:failure_reason).with_values(business: "business", infrastructure: "infrastructure").backed_by_column_of_type(:string).with_prefix(:failure_reason) }
   end
 
