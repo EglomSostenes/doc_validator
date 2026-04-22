@@ -432,5 +432,26 @@ RSpec.describe OutboxRelayJob, type: :job do
         expect(EventPublisher).to have_received(:publish).exactly(OutboxRelayJob::BATCH_SIZE).times
       end
     end
+
+    context "quando o relay está desativado via configuração" do
+      before do
+        allow(OutboxConfig).to receive(:direct_publish_enabled?).and_return(false)
+        allow(EventPublisher).to receive(:publish)
+      end
+
+      it "não busca eventos pendentes e não chama o EventPublisher" do
+        expect(OutboxEvent).not_to receive(:publishable)
+        described_class.new.perform
+
+        expect(EventPublisher).not_to have_received(:publish)
+      end
+
+      it "não altera o status de nenhum evento" do
+        described_class.new.perform
+
+        expect(pending_event_1.reload).to be_status_pending
+        expect(pending_event_2.reload).to be_status_pending
+      end
+    end
   end
 end

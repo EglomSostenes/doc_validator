@@ -18,7 +18,7 @@ module ValidationDocuments
         log_activity!(document)
         record_outbox!(document)
       end
-      ::OutboxRelayJob.perform_later
+      ::OutboxRelayJob.perform_later if OutboxConfig.direct_publish_enabled?
       document
     end
 

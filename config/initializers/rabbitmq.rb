@@ -38,13 +38,12 @@ module RabbitMQ
 
   Rails.application.config.to_prepare do
     next if Rails.env.test?
+    # Se a ENV for false ou nula, ele para aqui e não tenta conectar
+    next unless OutboxConfig.direct_publish_enabled?
 
     status = ::RabbitMQHealth.check
     unless status.healthy
-      status.details.each do |queue, result|
-        Rails.logger.error("[RabbitMQ] #{queue}: #{result[:error]}") unless result[:ok]
-      end
-      Rails.logger.error("[RabbitMQ] Infraestrutura incompleta — execute: rails rabbitmq:provision")
+      Rails.logger.error("[RabbitMQ] Infraestrutura incompleta para publicação direta.")
     end
   end
 end
