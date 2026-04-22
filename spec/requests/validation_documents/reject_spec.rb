@@ -1,6 +1,10 @@
 require "rails_helper"
 
 RSpec.describe "ValidationDocuments - Reject", type: :request do
+  # Incluímos o contexto compartilhado para garantir que o sistema de Outbox
+  # esteja ativado (simulando ENV['RAILS_DIRECT_PUBLISH'] como true no CI)
+  include_context "com outbox ativado"
+
   # Centralizamos as dependências para evitar repetição
   let(:company)   { create(:company) }
   let(:admin)     { create(:user, :admin, company: company) }
@@ -33,6 +37,7 @@ RSpec.describe "ValidationDocuments - Reject", type: :request do
 
       it "muda o status do documento, cria auditoria e registra outbox" do
         # Testamos o "fio da meada" completo (Integração)
+        # O include_context garante que o enqueue_job(OutboxRelayJob) não falhe
         expect {
           patch url, params: params
         }.to change(DocumentActivity, :count).by(1)
