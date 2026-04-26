@@ -32,7 +32,7 @@ class ValidationDocument < ApplicationRecord
 
   def acceptable_file_type
     return unless file.attached?
-    
+
     acceptable_types = %w[application/pdf image/jpeg image/png image/webp]
 
     unless acceptable_types.include?(file.blob.content_type)

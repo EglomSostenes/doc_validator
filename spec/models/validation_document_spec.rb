@@ -117,26 +117,26 @@ RSpec.describe ValidationDocument, type: :model do
       it "rejeita arquivo maior que 10MB" do
         # Simula um arquivo de 11MB
         big_file = StringIO.new("0" * 11.megabytes)
-        
+
         document.file.attach(
           io: big_file,
           filename: "huge.pdf",
           content_type: "application/pdf"
         )
-        
+
         expect(document).not_to be_valid
         expect(document.errors[:file]).to include("é muito grande. O tamanho máximo permitido é 10MB.")
       end
 
       it "aceita arquivo com exatamente 10MB ou menos" do
         small_file = StringIO.new("0" * 5.megabytes)
-        
+
         document.file.attach(
           io: small_file,
           filename: "normal.pdf",
           content_type: "application/pdf"
         )
-        
+
         expect(document).to be_valid
       end
     end
