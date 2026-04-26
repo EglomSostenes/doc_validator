@@ -223,13 +223,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_04_18_235534) do
   end
 
   create_table "validation_documents", force: :cascade do |t|
-    t.datetime "approved_at"
     t.bigint "candidate_id", null: false
     t.datetime "created_at", null: false
     t.string "description"
     t.integer "document_type", default: 0
     t.text "notes"
-    t.datetime "rejected_at"
     t.integer "status", default: 0
     t.datetime "updated_at", null: false
     t.index ["candidate_id"], name: "index_validation_documents_on_candidate_id"
@@ -240,7 +238,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_04_18_235534) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "candidates", "companies"
+  add_foreign_key "document_activities", "users"
+  add_foreign_key "document_activities", "validation_documents"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_failed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "validation_documents", "candidates"
 end

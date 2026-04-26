@@ -54,61 +54,91 @@ RSpec.describe ValidationDocument, type: :model do
     end
   end
 
-  describe "validação de tipo de arquivo" do
-    it "aceita PDF" do
-      document.file.attach(
-        io: StringIO.new("%PDF-1.4 fake content"),
-        filename: "test.pdf",
-        content_type: "application/pdf"
-      )
-      expect(document).to be_valid
+  describe "validação de arquivo" do
+    describe "tipo de conteúdo" do
+      it "aceita PDF" do
+        document.file.attach(
+          io: StringIO.new("%PDF-1.4 fake content"),
+          filename: "test.pdf",
+          content_type: "application/pdf"
+        )
+        expect(document).to be_valid
+      end
+
+      it "aceita imagem JPEG" do
+        document.file.attach(
+          io: StringIO.new("fake jpeg content"),
+          filename: "test.jpg",
+          content_type: "image/jpeg"
+        )
+        expect(document).to be_valid
+      end
+
+      it "aceita imagem PNG" do
+        document.file.attach(
+          io: StringIO.new("fake png content"),
+          filename: "test.png",
+          content_type: "image/png"
+        )
+        expect(document).to be_valid
+      end
+
+      it "aceita imagem WEBP" do
+        document.file.attach(
+          io: StringIO.new("fake webp content"),
+          filename: "test.webp",
+          content_type: "image/webp"
+        )
+        expect(document).to be_valid
+      end
+
+      it "rejeita arquivo executável" do
+        document.file.attach(
+          io: StringIO.new("fake executable"),
+          filename: "malicious.sh",
+          content_type: "application/x-sh"
+        )
+        expect(document).not_to be_valid
+        expect(document.errors[:file]).to include("possui um formato de conteúdo inválido")
+      end
+
+      it "rejeita arquivo de texto" do
+        document.file.attach(
+          io: StringIO.new("plain text content"),
+          filename: "doc.txt",
+          content_type: "text/plain"
+        )
+        expect(document).not_to be_valid
+        expect(document.errors[:file]).to include("possui um formato de conteúdo inválido")
+      end
     end
 
-    it "aceita imagem JPEG" do
-      document.file.attach(
-        io: StringIO.new("fake jpeg content"),
-        filename: "test.jpg",
-        content_type: "image/jpeg"
-      )
-      expect(document).to be_valid
-    end
+    describe "tamanho do arquivo" do
+      it "rejeita arquivo maior que 10MB" do
+        # Simula um arquivo de 11MB
+        big_file = StringIO.new("0" * 11.megabytes)
+        
+        document.file.attach(
+          io: big_file,
+          filename: "huge.pdf",
+          content_type: "application/pdf"
+        )
+        
+        expect(document).not_to be_valid
+        expect(document.errors[:file]).to include("é muito grande. O tamanho máximo permitido é 10MB.")
+      end
 
-    it "aceita imagem PNG" do
-      document.file.attach(
-        io: StringIO.new("fake png content"),
-        filename: "test.png",
-        content_type: "image/png"
-      )
-      expect(document).to be_valid
-    end
-
-    it "aceita imagem WEBP" do
-      document.file.attach(
-        io: StringIO.new("fake webp content"),
-        filename: "test.webp",
-        content_type: "image/webp"
-      )
-      expect(document).to be_valid
-    end
-
-    it "rejeita arquivo executável" do
-      document.file.attach(
-        io: StringIO.new("fake executable"),
-        filename: "malicious.sh",
-        content_type: "application/x-sh"
-      )
-      expect(document).not_to be_valid
-      expect(document.errors[:file]).to include("deve ser PDF ou imagem (JPG, PNG, WEBP)")
-    end
-
-    it "rejeita arquivo de texto" do
-      document.file.attach(
-        io: StringIO.new("plain text content"),
-        filename: "doc.txt",
-        content_type: "text/plain"
-      )
-      expect(document).not_to be_valid
-      expect(document.errors[:file]).to include("deve ser PDF ou imagem (JPG, PNG, WEBP)")
+      it "aceita arquivo com exatamente 10MB ou menos" do
+        small_file = StringIO.new("0" * 5.megabytes)
+        
+        document.file.attach(
+          io: small_file,
+          filename: "normal.pdf",
+          content_type: "application/pdf"
+        )
+        
+        expect(document).to be_valid
+      end
     end
   end
 
