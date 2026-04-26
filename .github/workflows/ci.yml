@@ -9,7 +9,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -39,7 +39,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -93,7 +93,7 @@ jobs:
     steps:
       - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips-dev curl
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: ruby/setup-ruby@v1
         with:
