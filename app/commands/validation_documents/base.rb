@@ -13,18 +13,12 @@ module ValidationDocuments
     def execute_workflow
       document = nil
       transaction do
-        run_validations!
         document = perform_action!
         log_activity!(document)
         record_outbox!(document)
       end
       ::OutboxRelayJob.perform_later if OutboxConfig.direct_publish_enabled?
       document
-    end
-
-    # Methods to be implemented by subclasses
-    def run_validations!
-      # Default: no validations
     end
 
     def perform_action!

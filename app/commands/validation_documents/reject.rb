@@ -10,10 +10,6 @@ module ValidationDocuments
 
     attr_reader :document
 
-    def run_validations!
-      document.lock!
-    end
-
     def perform_action!
       document.reject!(reason)
       document
