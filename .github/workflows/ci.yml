@@ -52,7 +52,7 @@ jobs:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432
           RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
         run: |
-          bin/rails db:structure:load
+          bin/rails db:drop db:create db:schema:load
           bundle exec rspec --exclude-pattern "spec/integration/**/*_spec.rb,spec/db/**/*_spec.rb"
 
   integration:
@@ -135,4 +135,3 @@ jobs:
           RABBITMQ_USER: doc_validator
           RABBITMQ_PASSWORD: senha123
         run: bundle exec rspec spec/integration --tag integration
-        
