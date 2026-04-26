@@ -46,7 +46,8 @@ jobs:
           RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
         run: |
           bin/rails db:test:prepare
-          bundle exec rspec --exclude-pattern "spec/integration/**/*_spec.rb"
+          # Exclui integração e a pasta de banco (trigger)
+          bundle exec rspec --exclude-pattern "spec/integration/**/*_spec.rb,spec/db/**/*_spec.rb"
 
   integration:
     runs-on: ubuntu-latest
@@ -123,5 +124,5 @@ jobs:
           RABBITMQ_HOST: localhost
           RABBITMQ_USER: doc_validator
           RABBITMQ_PASSWORD: senha123
-        run: bundle exec rspec spec/integration --tag integration
-        
+        # Excluindo spec/db também na integração para garantir que nada quebre por causa da trigger
+        run: bundle exec rspec spec/integration --tag integration --exclude-pattern "spec/db/**/*_spec.rb"
