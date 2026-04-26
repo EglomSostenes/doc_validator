@@ -122,7 +122,7 @@ jobs:
           RABBITMQ_USER: doc_validator
           RABBITMQ_PASSWORD: senha123
         run: |
-          bin/rails db:structure:load
+          bin/rails db:drop db:create db:schema:load
           bin/rails rabbitmq:provision
 
       - name: RSpec integração
