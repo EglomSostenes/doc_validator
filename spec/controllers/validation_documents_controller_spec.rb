@@ -84,10 +84,21 @@ RSpec.describe ValidationDocumentsController, type: :controller do
     end
 
     it "falha ao criar documento inválido" do
-      allow(ValidationDocuments::Create).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(ValidationDocument.new))
+      invalid_doc = ValidationDocument.new
+      invalid_doc.valid?
+      allow(ValidationDocuments::Create).to receive(:call)
+        .and_raise(ValidationDocuments::DocumentInvalid.new(invalid_doc))
       post :create, params: valid_params
       expect(response).to render_template(:new)
       expect(response.status).to eq(422)
+    end
+
+    it "exibe mensagem de erro inesperado quando infra falha" do
+      allow(ValidationDocuments::Create).to receive(:call)
+        .and_raise(ActiveRecord::RecordInvalid.new(DocumentActivity.new))
+      post :create, params: valid_params
+      expect(response).to render_template(:new)
+      expect(flash.now[:alert]).to eq("Ocorreu um erro inesperado. Tente novamente mais tarde.")
     end
 
     context "quando logado como analyst" do
@@ -155,11 +166,16 @@ RSpec.describe ValidationDocumentsController, type: :controller do
         expect(response).to redirect_to(candidate_validation_documents_path(candidate))
       end
 
-      it "não permite aprovar documento já aprovado" do
-        allow(ValidationDocuments::Approve).to receive(:call).and_raise(ActiveRecord::RecordInvalid.new(ValidationDocument.new))
-        patch :approve, params: { candidate_id: candidate.id, id: approved_doc.id, reason: "ok" }
-        expect(flash[:alert]).to eq("Erro ao aprovar documento")
-        expect(approved_doc.reload.status).to eq("approved")
+      it "não permite aprovar documento já rejeitado" do
+        rejected_doc = create(:validation_document, candidate: candidate, status: :rejected)
+        patch :approve, params: { candidate_id: candidate.id, id: rejected_doc.id }
+        expect(flash[:alert]).to eq("Documento não pode ser aprovado")
+        expect(rejected_doc.reload.status).to eq("rejected")
+      end
+
+      it "aprova documento sem reason" do
+        patch :approve, params: { candidate_id: candidate.id, id: pending_doc.id }
+        expect(pending_doc.reload.status).to eq("approved")
       end
     end
 
