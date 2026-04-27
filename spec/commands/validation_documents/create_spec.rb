@@ -69,26 +69,18 @@ RSpec.describe ValidationDocuments::Create do
 
     it "não cria document" do
       expect {
-        expect { call_service }.to raise_error(ActiveRecord::RecordInvalid)
+        expect { call_service }.to raise_error(ValidationDocuments::DocumentInvalid)
       }.not_to change(ValidationDocument, :count)
     end
 
     it "não cria activity" do
-      expect {
-        begin
-          call_service
-        rescue ActiveRecord::RecordInvalid
-        end
-      }.not_to change(DocumentActivity, :count)
+      expect { suppress(ValidationDocuments::DocumentInvalid) { call_service } }
+        .not_to change(DocumentActivity, :count)
     end
 
     it "não cria outbox event" do
-      expect {
-        begin
-          call_service
-        rescue ActiveRecord::RecordInvalid
-        end
-      }.not_to change(OutboxEvent, :count)
+      expect { suppress(ValidationDocuments::DocumentInvalid) { call_service } }
+        .not_to change(OutboxEvent, :count)
     end
   end
 end
