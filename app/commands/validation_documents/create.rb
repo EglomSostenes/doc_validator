@@ -15,6 +15,8 @@ module ValidationDocuments
       document = candidate.validation_documents.new(params)
       document.save!
       document
+    rescue ActiveRecord::RecordInvalid
+      raise ValidationDocuments::DocumentInvalid.new(document)
     end
   end
 end

@@ -21,8 +21,6 @@ class ValidationDocumentsController < ApplicationController
   end
 
   def create
-    @document = @candidate.validation_documents.new(document_params)
-
     ValidationDocuments::Create.call(
       candidate: @candidate,
       params: document_params,
@@ -31,8 +29,13 @@ class ValidationDocumentsController < ApplicationController
 
     redirect_to candidate_validation_documents_path(@candidate),
                 notice: "Documento enviado com sucesso"
-  rescue ActiveRecord::RecordInvalid => e
-    @document = e.record
+
+  rescue ValidationDocuments::DocumentInvalid => e
+    @document = e.document
+    render :new, status: :unprocessable_content
+
+  rescue ActiveRecord::RecordInvalid
+    flash.now[:alert] = "Ocorreu um erro inesperado. Tente novamente mais tarde."
     render :new, status: :unprocessable_content
   end
 
