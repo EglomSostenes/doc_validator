@@ -1056,6 +1056,20 @@ ALTER TABLE ONLY public.validation_documents
 
 
 --
+-- Name: idx_outbox_events_pending_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_outbox_events_pending_order ON public.outbox_events USING btree (status, created_at) WHERE (status = 0);
+
+
+--
+-- Name: idx_outbox_events_processing_timeout; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_outbox_events_processing_timeout ON public.outbox_events USING btree (updated_at) WHERE (status = 3);
+
+
+--
 -- Name: index_active_storage_attachments_on_blob_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1445,6 +1459,8 @@ ALTER TABLE ONLY public.solid_queue_scheduled_executions
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260427154107'),
+('20260427154055'),
 ('20260426063319'),
 ('20260418235534'),
 ('20260418234744'),
