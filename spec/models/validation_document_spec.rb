@@ -236,4 +236,69 @@ RSpec.describe ValidationDocument, type: :model do
       end
     end
   end
+
+
+
+
+
+  describe "scopes" do
+    let(:candidate) { create(:candidate) }
+
+    let!(:pending_curriculum)  { create(:validation_document, candidate: candidate, status: :pending,  document_type: :curriculum) }
+    let!(:approved_diploma)    { create(:validation_document, candidate: candidate, status: :approved, document_type: :diploma) }
+    let!(:rejected_curriculum) { create(:validation_document, candidate: candidate, status: :rejected, document_type: :curriculum) }
+
+    describe ".by_status" do
+      it "retorna apenas documentos com o status informado" do
+        expect(ValidationDocument.by_status("pending")).to contain_exactly(pending_curriculum)
+      end
+
+      it "retorna todos quando status é nil" do
+        expect(ValidationDocument.by_status(nil).count).to eq(3)
+      end
+
+      it "retorna todos quando status é blank" do
+        expect(ValidationDocument.by_status("").count).to eq(3)
+      end
+    end
+
+    describe ".by_type" do
+      it "retorna apenas documentos com o tipo informado" do
+        expect(ValidationDocument.by_type("curriculum")).to contain_exactly(pending_curriculum, rejected_curriculum)
+      end
+
+      it "retorna todos quando tipo é nil" do
+        expect(ValidationDocument.by_type(nil).count).to eq(3)
+      end
+
+      it "retorna todos quando tipo é blank" do
+        expect(ValidationDocument.by_type("").count).to eq(3)
+      end
+    end
+
+    describe ".search" do
+      let!(:doc_com_descricao) { create(:validation_document, candidate: candidate, description: "RG autenticado") }
+
+      it "retorna documentos cuja descrição contém o termo" do
+        expect(ValidationDocument.search("autenticado")).to contain_exactly(doc_com_descricao)
+      end
+
+      it "é case insensitive" do
+        expect(ValidationDocument.search("AUTENTICADO")).to contain_exactly(doc_com_descricao)
+      end
+
+      it "retorna todos quando o termo é nil" do
+        expect(ValidationDocument.search(nil).count).to eq(4)
+      end
+
+      it "retorna todos quando o termo é blank" do
+        expect(ValidationDocument.search("").count).to eq(4)
+      end
+
+      it "não é vulnerável a injeção via caracteres especiais do LIKE" do
+        expect { ValidationDocument.search("%_%").to_a }.not_to raise_error
+        expect(ValidationDocument.search("%_%")).not_to include(doc_com_descricao)
+      end
+    end
+  end
 end

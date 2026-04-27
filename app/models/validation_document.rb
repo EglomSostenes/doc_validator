@@ -13,6 +13,10 @@ class ValidationDocument < ApplicationRecord
   enum :status, { pending: 0, approved: 1, rejected: 2 }, prefix: true
   enum :document_type, { curriculum: 0, diploma: 1 }, prefix: true
 
+  scope :search,    ->(q) { where("description ILIKE ?", "%#{sanitize_sql_like(q)}%") if q.present? }
+  scope :by_status, ->(s) { where(status: s) if s.present? }
+  scope :by_type,   ->(t) { where(document_type: t) if t.present? }
+
   def approve!
     with_lock do
       raise ValidationDocuments::InvalidTransitionError, "Document must be pending to be approved" unless status_pending?
